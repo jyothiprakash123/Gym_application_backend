@@ -674,37 +674,79 @@ const getNetSummary = async (req, res, next) => {
       });
     }
 
-    const { month, year, branchId, branch_id, gymId } = req.query;
+    const { month, year, branchId, branch_id, gymId, startDate: rawStartDate, endDate: rawEndDate, date: rawSingleDate } = req.query;
     const requestedBranchId = branchId || branch_id || "";
 
-    // 1. Resolve date range for the specified month or current month
-    let selectedYear;
-    let selectedMonth; // 1-12
-
-    if (month && typeof month === "string" && /^\d{4}-\d{2}$/.test(month.trim())) {
-      const parts = month.trim().split("-");
-      selectedYear = parseInt(parts[0], 10);
-      selectedMonth = parseInt(parts[1], 10);
-    } else if (month && year) {
-      selectedYear = parseInt(year, 10);
-      selectedMonth = parseInt(month, 10);
-    } else {
-      const now = new Date();
-      selectedYear = now.getFullYear();
-      selectedMonth = now.getMonth() + 1;
-    }
-
-    // Format start and end date
-    const startMonthStr = String(selectedMonth).padStart(2, "0");
-    const startDate = `${selectedYear}-${startMonthStr}-01`;
-    const lastDay = new Date(selectedYear, selectedMonth, 0).getDate();
-    const endDate = `${selectedYear}-${startMonthStr}-${String(lastDay).padStart(2, "0")}`;
+    const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+    const validSingle = DATE_REGEX.test(String(rawSingleDate || "").trim()) ? String(rawSingleDate).trim() : null;
+    const validStart = DATE_REGEX.test(String(rawStartDate || "").trim()) ? String(rawStartDate).trim() : null;
+    const validEnd = DATE_REGEX.test(String(rawEndDate || "").trim()) ? String(rawEndDate).trim() : null;
 
     const monthNames = [
       "January", "February", "March", "April", "May", "June",
       "July", "August", "September", "October", "November", "December"
     ];
-    const monthLabel = `${monthNames[selectedMonth - 1]} ${selectedYear}`;
+    const shortMonthNames = [
+      "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    ];
+    const formatShortDate = (isoStr) => {
+      const [y, m, d] = isoStr.split("-").map(Number);
+      return `${d} ${shortMonthNames[m - 1]} ${y}`;
+    };
+
+    // 1. Resolve date range: explicit startDate/endDate/date takes priority over month/year
+    let selectedYear;
+    let selectedMonth; // 1-12
+    let startDate;
+    let endDate;
+    let monthLabel;
+
+    if (validStart || validSingle) {
+      let s = validStart || validSingle;
+      let e = validEnd || validSingle || validStart;
+      if (s > e) {
+        const tmp = s;
+        s = e;
+        e = tmp;
+      }
+      startDate = s;
+      endDate = e;
+      const [sy, sm, sd] = s.split("-").map(Number);
+      const [ey, em, ed] = e.split("-").map(Number);
+      selectedYear = sy;
+      selectedMonth = sm;
+      const monthLastDay = new Date(sy, sm, 0).getDate();
+
+      if (s === e) {
+        monthLabel = formatShortDate(s);
+      } else if (sy === ey && sm === em && sd === 1 && ed === monthLastDay) {
+        monthLabel = `${monthNames[sm - 1]} ${sy}`;
+      } else {
+        monthLabel = `${formatShortDate(s)} – ${formatShortDate(e)}`;
+      }
+    } else {
+      if (month && typeof month === "string" && /^\d{4}-\d{2}$/.test(month.trim())) {
+        const parts = month.trim().split("-");
+        selectedYear = parseInt(parts[0], 10);
+        selectedMonth = parseInt(parts[1], 10);
+      } else if (month && year) {
+        selectedYear = parseInt(year, 10);
+        selectedMonth = parseInt(month, 10);
+      } else {
+        const now = new Date();
+        selectedYear = now.getFullYear();
+        selectedMonth = now.getMonth() + 1;
+      }
+
+      const startMonthStr = String(selectedMonth).padStart(2, "0");
+      startDate = `${selectedYear}-${startMonthStr}-01`;
+      const lastDay = new Date(selectedYear, selectedMonth, 0).getDate();
+      endDate = `${selectedYear}-${startMonthStr}-${String(lastDay).padStart(2, "0")}`;
+      monthLabel = `${monthNames[selectedMonth - 1]} ${selectedYear}`;
+    }
+
+    const startMonthStr = String(selectedMonth).padStart(2, "0");
 
     // Tenant & Branch Scoping
     const branchAccess = resolveBranchAccess(req);

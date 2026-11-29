@@ -1,4 +1,14 @@
 const pool = require("../config/db");
+const { appendCreatedAtDateFilter } = require("../utils/dateUtils");
+
+const buildExpiringKeyFromNotif = (notif) => {
+  if (!notif || notif.type !== "expiring_membership" || !notif.member_id) {
+    return null;
+  }
+  const match = String(notif.body || "").match(/expires on (\d{2}\/\d{2}\/\d{4})/i);
+  if (!match) return null;
+  return `expiring:${notif.member_id}:${match[1]}`;
+};
 
 // Helper function to dynamically generate notifications for expiring members within 5 days
 const generateExpiringNotifications = async (userId, gymId) => {
@@ -10,6 +20,7 @@ const generateExpiringNotifications = async (userId, gymId) => {
     );
 
     // 2. Insert members whose active membership expires in the next 5 days (CURRENT_DATE to CURRENT_DATE + 5)
+    // Preserve per-user read state from notification_reads via notification_key
     const query = `
       INSERT INTO notifications (id, gym_id, user_id, member_id, channel, status, type, title, body, created_at)
       SELECT 
@@ -18,7 +29,15 @@ const generateExpiringNotifications = async (userId, gymId) => {
         $1,
         m.id,
         'in_app',
-        'unread',
+        CASE
+          WHEN EXISTS (
+            SELECT 1 FROM notification_reads nr
+            WHERE nr.user_id = $1
+              AND nr.is_read = 1
+              AND nr.notification_key = ('expiring:' || m.id || ':' || to_char(mm.end_date, 'DD/MM/YYYY'))
+          ) THEN 'read'
+          ELSE 'unread'
+        END,
         'expiring_membership',
         m.full_name,
         COALESCE(mp.name, 'Plan') || ' expires on ' || to_char(mm.end_date, 'DD/MM/YYYY') || 
@@ -44,29 +63,89 @@ const generateExpiringNotifications = async (userId, gymId) => {
   }
 };
 
+const fetchNotificationsForUser = async (userId, gymId, page = 1, limit = 10, queryObj = {}) => {
+  const safePage = Math.max(1, parseInt(page, 10) || 1);
+  const safeLimit = Math.max(1, parseInt(limit, 10) || 10);
+  const offset = (safePage - 1) * safeLimit;
+
+  const conditions = [
+    `(n.user_id = $1 OR n.type IN ('MEMBER_ADDED', 'SUBSCRIPTION_ADDED'))`,
+    `($2::uuid IS NULL OR n.gym_id = $2::uuid OR n.gym_id IS NULL)`,
+  ];
+  const countParams = [userId, gymId];
+  const dataParams = [userId, gymId];
+
+  appendCreatedAtDateFilter(conditions, [countParams, dataParams], "n.created_at", queryObj);
+
+  const whereClause = `WHERE ${conditions.join(" AND ")}`;
+
+  const countResult = await pool.query(
+    `SELECT COUNT(*)::int AS total FROM notifications n ${whereClause}`,
+    countParams
+  );
+  const totalItems = countResult.rows[0]?.total || 0;
+  const totalPages = Math.ceil(totalItems / safeLimit) || 1;
+
+  dataParams.push(safeLimit, offset);
+  const result = await pool.query(
+    `
+    SELECT
+      n.*,
+      COALESCE(
+        nr.is_read,
+        CASE WHEN n.user_id = $1 AND n.status = 'read' THEN 1 ELSE 0 END
+      )::int AS is_read,
+      CASE
+        WHEN COALESCE(nr.is_read, CASE WHEN n.user_id = $1 AND n.status = 'read' THEN 1 ELSE 0 END) = 1
+        THEN 'read'
+        ELSE 'unread'
+      END AS status
+    FROM notifications n
+    LEFT JOIN notification_reads nr
+      ON nr.user_id = $1
+      AND (
+        nr.notification_id = n.id
+        OR (
+          n.type = 'expiring_membership'
+          AND nr.notification_key = (
+            'expiring:' || n.member_id || ':' || substring(n.body FROM 'expires on ([0-9]{2}/[0-9]{2}/[0-9]{4})')
+          )
+        )
+      )
+    ${whereClause}
+    ORDER BY n.created_at DESC
+    LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}
+    `,
+    dataParams
+  );
+
+  return {
+    notifications: result.rows,
+    pagination: {
+      totalItems,
+      totalPages,
+      currentPage: safePage,
+      limit: safeLimit,
+    },
+  };
+};
+
 const getNotifications = async (req, res, next) => {
   try {
     const userId = req.user.id;
     const gymId = req.query.gymId || req.user.gym_id || null;
-    const limit = parseInt(req.query.limit) || 100;
-    
-    // Lazily generate expiring notifications
-    await generateExpiringNotifications(userId, gymId);
+    const page = parseInt(req.query.page, 10) || 1;
+    const limit = parseInt(req.query.limit, 10) || 100;
 
-    const result = await pool.query(
-      `SELECT * FROM notifications 
-       WHERE (user_id = $1 OR type IN ('MEMBER_ADDED', 'SUBSCRIPTION_ADDED'))
-         AND ($2::uuid IS NULL OR gym_id = $2::uuid OR gym_id IS NULL)
-       ORDER BY created_at DESC 
-       LIMIT $3`,
-      [userId, gymId, limit]
-    );
+    await generateExpiringNotifications(userId, gymId);
+    const { notifications, pagination } = await fetchNotificationsForUser(userId, gymId, page, limit, req.query);
 
     res.status(200).json({
       success: true,
       data: {
-        notifications: result.rows
-      }
+        notifications,
+        pagination,
+      },
     });
   } catch (error) {
     next(error);
@@ -77,26 +156,20 @@ const refreshNotifications = async (req, res, next) => {
   try {
     const userId = req.user.id;
     const gymId = req.query.gymId || req.body.gymId || req.user.gym_id || null;
-    const limit = parseInt(req.query.limit || req.body.limit) || 100;
+    const page = parseInt(req.query.page || req.body.page, 10) || 1;
+    const limit = parseInt(req.query.limit || req.body.limit, 10) || 100;
+    const dateFilterObj = { ...req.body, ...req.query };
 
-    // Force regenerate expiring notifications for next 5 days
     await generateExpiringNotifications(userId, gymId);
-
-    const result = await pool.query(
-      `SELECT * FROM notifications 
-       WHERE (user_id = $1 OR type IN ('MEMBER_ADDED', 'SUBSCRIPTION_ADDED'))
-         AND ($2::uuid IS NULL OR gym_id = $2::uuid OR gym_id IS NULL)
-       ORDER BY created_at DESC 
-       LIMIT $3`,
-      [userId, gymId, limit]
-    );
+    const { notifications, pagination } = await fetchNotificationsForUser(userId, gymId, page, limit, dateFilterObj);
 
     res.status(200).json({
       success: true,
       message: "Notifications refreshed successfully",
       data: {
-        notifications: result.rows
-      }
+        notifications,
+        pagination,
+      },
     });
   } catch (error) {
     next(error);
@@ -107,22 +180,55 @@ const markAsRead = async (req, res, next) => {
   try {
     const { id } = req.params;
     const userId = req.user.id;
-    
-    const result = await pool.query(
-      `UPDATE notifications 
-       SET status = 'read' 
-       WHERE id = $1 AND (user_id = $2 OR user_id IS NULL)
-       RETURNING *`,
+
+    const notifRes = await pool.query(
+      `
+      SELECT *
+      FROM notifications
+      WHERE id = $1
+        AND (user_id = $2 OR user_id IS NULL OR type IN ('MEMBER_ADDED', 'SUBSCRIPTION_ADDED'))
+      LIMIT 1
+      `,
       [id, userId]
     );
 
-    if (result.rowCount === 0) {
-      return res.status(404).json({ success: false, message: 'Notification not found' });
+    if (notifRes.rowCount === 0) {
+      return res.status(404).json({ success: false, message: "Notification not found" });
     }
+
+    const notif = notifRes.rows[0];
+    const notificationKey = buildExpiringKeyFromNotif(notif);
+
+    if (notificationKey) {
+      await pool.query(
+        `DELETE FROM notification_reads WHERE user_id = $1 AND notification_key = $2 AND notification_id IS DISTINCT FROM $3`,
+        [userId, notificationKey, id]
+      );
+    }
+
+    await pool.query(
+      `
+      INSERT INTO notification_reads (notification_id, user_id, notification_key, is_read, read_at, updated_at)
+      VALUES ($1, $2, $3, 1, NOW(), NOW())
+      ON CONFLICT (notification_id, user_id)
+      DO UPDATE SET
+        is_read = 1,
+        notification_key = COALESCE(EXCLUDED.notification_key, notification_reads.notification_key),
+        read_at = NOW(),
+        updated_at = NOW()
+      `,
+      [id, userId, notificationKey]
+    );
 
     res.status(200).json({
       success: true,
-      data: { notification: result.rows[0] }
+      data: {
+        notification: {
+          ...notif,
+          is_read: 1,
+          status: "read",
+        },
+      },
     });
   } catch (error) {
     next(error);
@@ -132,5 +238,5 @@ const markAsRead = async (req, res, next) => {
 module.exports = {
   getNotifications,
   refreshNotifications,
-  markAsRead
+  markAsRead,
 };

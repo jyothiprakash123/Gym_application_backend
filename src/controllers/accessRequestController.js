@@ -105,6 +105,56 @@ const createAccessRequest = async (req, res, next) => {
       });
     }
 
+    // Duplicate Check: Email or Mobile already registered in users, gyms, or active access requests
+    const existingUserDup = await pool.query(
+      `SELECT LOWER(email) AS email, regexp_replace(COALESCE(phone, ''), '\\D', '', 'g') AS clean_phone
+       FROM users
+       WHERE LOWER(email) = $1 OR ($2 <> '' AND regexp_replace(COALESCE(phone, ''), '\\D', '', 'g') = $2)
+       LIMIT 1`,
+      [resolvedEmail, cleanPhone]
+    );
+    if (existingUserDup.rows.length > 0) {
+      const row = existingUserDup.rows[0];
+      const msg =
+        row.email === resolvedEmail
+          ? "An account with this email address already exists. Please log in instead."
+          : "An account with this mobile number already exists. Please log in instead.";
+      return res.status(409).json({ success: false, message: msg });
+    }
+
+    const existingGymDup = await pool.query(
+      `SELECT LOWER(email) AS email, regexp_replace(COALESCE(phone, ''), '\\D', '', 'g') AS clean_phone
+       FROM gyms
+       WHERE LOWER(email) = $1 OR ($2 <> '' AND regexp_replace(COALESCE(phone, ''), '\\D', '', 'g') = $2)
+       LIMIT 1`,
+      [resolvedEmail, cleanPhone]
+    );
+    if (existingGymDup.rows.length > 0) {
+      const row = existingGymDup.rows[0];
+      const msg =
+        row.email === resolvedEmail
+          ? "A gym with this email address is already registered."
+          : "A gym with this mobile number is already registered.";
+      return res.status(409).json({ success: false, message: msg });
+    }
+
+    const existingReqDup = await pool.query(
+      `SELECT LOWER(email) AS email, regexp_replace(COALESCE(phone, ''), '\\D', '', 'g') AS clean_phone
+       FROM plan_access_requests
+       WHERE status IN ('pending', 'approved')
+         AND (LOWER(email) = $1 OR ($2 <> '' AND regexp_replace(COALESCE(phone, ''), '\\D', '', 'g') = $2))
+       LIMIT 1`,
+      [resolvedEmail, cleanPhone]
+    );
+    if (existingReqDup.rows.length > 0) {
+      const row = existingReqDup.rows[0];
+      const msg =
+        row.email === resolvedEmail
+          ? "An access request with this email address already exists."
+          : "An access request with this mobile number already exists.";
+      return res.status(409).json({ success: false, message: msg });
+    }
+
     const result = await pool.query(
       `
       INSERT INTO plan_access_requests (
