@@ -39,6 +39,53 @@ const getContinuousMonths = (count = 6) => {
   return months;
 };
 
+const getContinuousDays = (startStr, endStr) => {
+  const days = [];
+  const start = new Date(`${startStr}T00:00:00Z`);
+  const end = new Date(`${endStr}T00:00:00Z`);
+  const cur = new Date(start);
+  while (cur.getTime() <= end.getTime()) {
+    const key = cur.toISOString().slice(0, 10);
+    const dayNum = cur.getUTCDate();
+    const mon = cur.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+    const year = cur.getUTCFullYear();
+    days.push({
+      key,
+      name: `${dayNum} ${mon}`,
+      axisLabel: `${dayNum} ${mon}`,
+      fullLabel: `${dayNum} ${mon} ${year}`,
+    });
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return days;
+};
+
+const getContinuousMonthsRange = (startStr, endStr) => {
+  const months = [];
+  const [sy, sm] = startStr.split("-").map(Number);
+  const [ey, em] = endStr.split("-").map(Number);
+  let y = sy;
+  let m = sm;
+  while (y < ey || (y === ey && m <= em)) {
+    const d = new Date(Date.UTC(y, m - 1, 1));
+    const name = d.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+    const shortYear = String(y).slice(-2);
+    const key = `${y}-${String(m).padStart(2, "0")}`;
+    months.push({
+      key,
+      name,
+      axisLabel: `${name} '${shortYear}`,
+      fullLabel: `${name} ${y}`,
+    });
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return months;
+};
+
 // ======================================================
 // GET DASHBOARD OVERVIEW
 // ======================================================
@@ -139,110 +186,226 @@ exports.getOverview = async (req, res) => {
       attendanceCond = { join: "", where: "WHERE 1=1", params: [] };
     }
 
-    // 1. Members KPI: Total, Active (membership active today & not frozen), New (this month IST), Last Month
+    const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+    const rawDate = DATE_REGEX.test(String(req.query?.date || "")) ? String(req.query.date) : null;
+    const rawStart = DATE_REGEX.test(String(req.query?.startDate || "")) ? String(req.query.startDate) : null;
+    const rawEnd = DATE_REGEX.test(String(req.query?.endDate || "")) ? String(req.query.endDate) : null;
+    const filterStart = rawStart || rawDate || null;
+    const filterEnd = rawEnd || rawDate || rawStart || null;
+    const hasDateFilter = Boolean(filterStart && filterEnd);
+
+    // 1. Members KPI: Total, Active (membership active in period/today & not frozen), New, Last Month
+    const membersParams = [...membersCond.params];
+    let activeMemberDateCond = `(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date BETWEEN mm.start_date AND mm.end_date`;
+    let freezeDateCond = `NOT ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date BETWEEN mm.freeze_start AND mm.freeze_end)`;
+    let newMemberDateCond = `EXTRACT(MONTH FROM main_table.created_at AT TIME ZONE 'Asia/Kolkata') = EXTRACT(MONTH FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')
+            AND EXTRACT(YEAR FROM main_table.created_at AT TIME ZONE 'Asia/Kolkata') = EXTRACT(YEAR FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')`;
+
+    let totalMemberDateCond = `TRUE`;
+    let lastPeriodMemberDateCond = `(main_table.created_at AT TIME ZONE 'Asia/Kolkata') < DATE_TRUNC('month', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')`;
+
+    if (hasDateFilter) {
+      membersParams.push(filterStart, filterEnd);
+      const sIdx = membersParams.length - 1;
+      const eIdx = membersParams.length;
+      activeMemberDateCond = `mm.start_date <= $${eIdx}::date AND mm.end_date >= $${sIdx}::date`;
+      freezeDateCond = `NOT (mm.freeze_start <= $${eIdx}::date AND mm.freeze_end >= $${sIdx}::date)`;
+      newMemberDateCond = `(main_table.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $${sIdx}::date AND $${eIdx}::date`;
+      totalMemberDateCond = `(main_table.created_at AT TIME ZONE 'Asia/Kolkata')::date <= $${eIdx}::date`;
+      lastPeriodMemberDateCond = `(main_table.created_at AT TIME ZONE 'Asia/Kolkata')::date < $${sIdx}::date`;
+    }
+
     const qMembers = {
       text: `SELECT 
-        COUNT(DISTINCT main_table.id) as total_members,
+        COUNT(DISTINCT main_table.id) FILTER (
+          WHERE ${totalMemberDateCond}
+        ) as total_members,
         COUNT(DISTINCT main_table.id) FILTER (
           WHERE EXISTS (
             SELECT 1 FROM member_memberships mm 
             WHERE mm.member_id = main_table.id 
               AND mm.status = 'active'
-              AND (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date BETWEEN mm.start_date AND mm.end_date
+              AND ${activeMemberDateCond}
               AND (
                 mm.freeze_start IS NULL 
                 OR mm.freeze_end IS NULL 
-                OR NOT ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date BETWEEN mm.freeze_start AND mm.freeze_end)
+                OR ${freezeDateCond}
               )
           )
         ) as active_members,
         COUNT(DISTINCT main_table.id) FILTER (
-          WHERE EXTRACT(MONTH FROM main_table.created_at AT TIME ZONE 'Asia/Kolkata') = EXTRACT(MONTH FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')
-            AND EXTRACT(YEAR FROM main_table.created_at AT TIME ZONE 'Asia/Kolkata') = EXTRACT(YEAR FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')
+          WHERE ${newMemberDateCond}
         ) as new_members,
         COUNT(DISTINCT main_table.id) FILTER (
-          WHERE (main_table.created_at AT TIME ZONE 'Asia/Kolkata') < DATE_TRUNC('month', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')
+          WHERE ${lastPeriodMemberDateCond}
         ) as last_month_members
       FROM members main_table ${membersCond.join} ${membersCond.where}`,
-      values: membersCond.params,
+      values: membersParams,
     };
 
-    // 2. Memberships KPI: Expiring this Month (active & end date in current month IST), Expired
+    // 2. Memberships KPI: Expiring in selected range or current month IST, Expired
+    const membershipsParams = [...membershipsCond.params];
+    let expiringCond = `main_table.status = 'active'
+            AND main_table.end_date >= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date
+            AND EXTRACT(MONTH FROM main_table.end_date) = EXTRACT(MONTH FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')
+            AND EXTRACT(YEAR FROM main_table.end_date) = EXTRACT(YEAR FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')`;
+    if (hasDateFilter) {
+      membershipsParams.push(filterStart, filterEnd);
+      const sIdx = membershipsParams.length - 1;
+      const eIdx = membershipsParams.length;
+      expiringCond = `main_table.status = 'active' AND main_table.end_date BETWEEN $${sIdx}::date AND $${eIdx}::date`;
+    }
+
     const qMemberships = {
       text: `SELECT 
         COUNT(DISTINCT main_table.id) FILTER (
-          WHERE main_table.status = 'active'
-            AND main_table.end_date >= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date
-            AND EXTRACT(MONTH FROM main_table.end_date) = EXTRACT(MONTH FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')
-            AND EXTRACT(YEAR FROM main_table.end_date) = EXTRACT(YEAR FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')
+          WHERE ${expiringCond}
         ) as expiring_memberships,
         COUNT(DISTINCT main_table.id) FILTER (
           WHERE main_table.status = 'expired'
             OR (main_table.status = 'active' AND main_table.end_date < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date)
         ) as expired_memberships
       FROM member_memberships main_table ${membershipsCond.join} ${membershipsCond.where}`,
-      values: membershipsCond.params,
+      values: membershipsParams,
     };
 
-    // 3. Payments KPI: Monthly Revenue (completed payments in current month IST), Pending Payments
+    // 3. Payments KPI: Revenue in selected range or current month IST, Pending Payments
+    const paymentsParams = [...paymentsCond.params];
+    let revenueDateCond = `EXTRACT(MONTH FROM main_table.payment_date AT TIME ZONE 'Asia/Kolkata') = EXTRACT(MONTH FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')
+            AND EXTRACT(YEAR FROM main_table.payment_date AT TIME ZONE 'Asia/Kolkata') = EXTRACT(YEAR FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')`;
+    let pendingDateCond = `TRUE`;
+    if (hasDateFilter) {
+      paymentsParams.push(filterStart, filterEnd);
+      const sIdx = paymentsParams.length - 1;
+      const eIdx = paymentsParams.length;
+      revenueDateCond = `(main_table.payment_date AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $${sIdx}::date AND $${eIdx}::date`;
+      pendingDateCond = `(COALESCE(main_table.payment_date, main_table.created_at) AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $${sIdx}::date AND $${eIdx}::date`;
+    }
+
     const qPayments = {
       text: `SELECT 
         COALESCE(SUM(main_table.amount) FILTER (
           WHERE main_table.status = 'completed'
-            AND EXTRACT(MONTH FROM main_table.payment_date AT TIME ZONE 'Asia/Kolkata') = EXTRACT(MONTH FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')
-            AND EXTRACT(YEAR FROM main_table.payment_date AT TIME ZONE 'Asia/Kolkata') = EXTRACT(YEAR FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')
+            AND ${revenueDateCond}
         ), 0) as monthly_revenue,
-        COUNT(*) FILTER (WHERE main_table.status = 'pending') as pending_payments
+        COUNT(*) FILTER (WHERE main_table.status = 'pending' AND ${pendingDateCond}) as pending_payments
       FROM payments main_table ${paymentsCond.join} ${paymentsCond.where}`,
-      values: paymentsCond.params,
+      values: paymentsParams,
     };
 
-    // 4. Today's Check-ins KPI: attendance_date = CURRENT_DATE (IST) AND status = 1
+    // 4. Attendance Check-ins KPI: selected range or today (IST) AND status = 1
+    const attendanceParams = [...attendanceCond.params];
+    let attendanceDateCond = `main_table.attendance_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date`;
+    if (hasDateFilter) {
+      attendanceParams.push(filterStart, filterEnd);
+      const sIdx = attendanceParams.length - 1;
+      const eIdx = attendanceParams.length;
+      attendanceDateCond = `main_table.attendance_date BETWEEN $${sIdx}::date AND $${eIdx}::date`;
+    }
+
     const qTodayCheckins = {
       text: `SELECT 
         COUNT(*) as count
       FROM attendance main_table ${attendanceCond.join} ${attendanceCond.where}
-        AND main_table.attendance_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date
+        AND ${attendanceDateCond}
         AND main_table.status = 1`,
-      values: attendanceCond.params,
+      values: attendanceParams,
     };
 
     const parsedMonths = parseInt(req.query?.months, 10);
     const chartMonths = parsedMonths === 12 ? 12 : 6;
     const lookbackInterval = `${chartMonths - 1} months`;
 
-    // 5. Member Growth: 6 or 12 months continuous
-    const memberGrowthParams = [...membersCond.params, lookbackInterval];
-    const memberGrowthIntervalIdx = memberGrowthParams.length;
-    const qMemberGrowth = {
-      text: `SELECT 
-        TO_CHAR(DATE_TRUNC('month', main_table.created_at AT TIME ZONE 'Asia/Kolkata'), 'YYYY-MM') as month_key,
-        TO_CHAR(DATE_TRUNC('month', main_table.created_at AT TIME ZONE 'Asia/Kolkata'), 'Mon') as name,
-        COUNT(DISTINCT main_table.id) as members
-      FROM members main_table ${membersCond.join} ${membersCond.where}
-        AND (main_table.created_at AT TIME ZONE 'Asia/Kolkata') >= (DATE_TRUNC('month', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata') - $${memberGrowthIntervalIdx}::interval)
-      GROUP BY DATE_TRUNC('month', main_table.created_at AT TIME ZONE 'Asia/Kolkata')
-      ORDER BY DATE_TRUNC('month', main_table.created_at AT TIME ZONE 'Asia/Kolkata') ASC`,
-      values: memberGrowthParams,
-    };
+    let useDailyChart = false;
+    if (hasDateFilter) {
+      const startD = new Date(`${filterStart}T00:00:00Z`);
+      const endD = new Date(`${filterEnd}T00:00:00Z`);
+      const diffDays = Math.round((endD - startD) / (1000 * 60 * 60 * 24)) + 1;
+      useDailyChart = diffDays <= 31;
+    }
 
-    // 6. Revenue Trend: 6 or 12 months continuous
-    const revenueTrendParams = [...paymentsCond.params, lookbackInterval];
-    const revenueTrendIntervalIdx = revenueTrendParams.length;
-    const qRevenueTrend = {
-      text: `SELECT 
-        TO_CHAR(DATE_TRUNC('month', main_table.payment_date AT TIME ZONE 'Asia/Kolkata'), 'YYYY-MM') as month_key,
-        TO_CHAR(DATE_TRUNC('month', main_table.payment_date AT TIME ZONE 'Asia/Kolkata'), 'Mon') as name,
-        COALESCE(SUM(main_table.amount), 0) as revenue
-      FROM payments main_table ${paymentsCond.join} ${paymentsCond.where}
-        AND main_table.status = 'completed'
-        AND (main_table.payment_date AT TIME ZONE 'Asia/Kolkata') >= (DATE_TRUNC('month', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata') - $${revenueTrendIntervalIdx}::interval)
-      GROUP BY DATE_TRUNC('month', main_table.payment_date AT TIME ZONE 'Asia/Kolkata')
-      ORDER BY DATE_TRUNC('month', main_table.payment_date AT TIME ZONE 'Asia/Kolkata') ASC`,
-      values: revenueTrendParams,
-    };
+    // 5. Member Growth: daily/monthly for dateFilter, or 6/12 months continuous
+    let qMemberGrowth;
+    if (hasDateFilter) {
+      const mgParams = [...membersCond.params, filterStart, filterEnd];
+      const sIdx = mgParams.length - 1;
+      const eIdx = mgParams.length;
+      const bucketExpr = useDailyChart
+        ? `TO_CHAR((main_table.created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD')`
+        : `TO_CHAR(DATE_TRUNC('month', main_table.created_at AT TIME ZONE 'Asia/Kolkata'), 'YYYY-MM')`;
+      qMemberGrowth = {
+        text: `SELECT 
+          ${bucketExpr} as month_key,
+          COUNT(DISTINCT main_table.id) as members
+        FROM members main_table ${membersCond.join} ${membersCond.where}
+          AND (main_table.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $${sIdx}::date AND $${eIdx}::date
+        GROUP BY ${bucketExpr}
+        ORDER BY ${bucketExpr} ASC`,
+        values: mgParams,
+      };
+    } else {
+      const memberGrowthParams = [...membersCond.params, lookbackInterval];
+      const memberGrowthIntervalIdx = memberGrowthParams.length;
+      qMemberGrowth = {
+        text: `SELECT 
+          TO_CHAR(DATE_TRUNC('month', main_table.created_at AT TIME ZONE 'Asia/Kolkata'), 'YYYY-MM') as month_key,
+          TO_CHAR(DATE_TRUNC('month', main_table.created_at AT TIME ZONE 'Asia/Kolkata'), 'Mon') as name,
+          COUNT(DISTINCT main_table.id) as members
+        FROM members main_table ${membersCond.join} ${membersCond.where}
+          AND (main_table.created_at AT TIME ZONE 'Asia/Kolkata') >= (DATE_TRUNC('month', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata') - $${memberGrowthIntervalIdx}::interval)
+        GROUP BY DATE_TRUNC('month', main_table.created_at AT TIME ZONE 'Asia/Kolkata')
+        ORDER BY DATE_TRUNC('month', main_table.created_at AT TIME ZONE 'Asia/Kolkata') ASC`,
+        values: memberGrowthParams,
+      };
+    }
 
-    // 7. Recent Activity (Latest 5 actions)
+    // 6. Revenue Trend: daily/monthly for dateFilter, or 6/12 months continuous
+    let qRevenueTrend;
+    if (hasDateFilter) {
+      const rtParams = [...paymentsCond.params, filterStart, filterEnd];
+      const sIdx = rtParams.length - 1;
+      const eIdx = rtParams.length;
+      const bucketExpr = useDailyChart
+        ? `TO_CHAR((main_table.payment_date AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD')`
+        : `TO_CHAR(DATE_TRUNC('month', main_table.payment_date AT TIME ZONE 'Asia/Kolkata'), 'YYYY-MM')`;
+      qRevenueTrend = {
+        text: `SELECT 
+          ${bucketExpr} as month_key,
+          COALESCE(SUM(main_table.amount), 0) as revenue
+        FROM payments main_table ${paymentsCond.join} ${paymentsCond.where}
+          AND main_table.status = 'completed'
+          AND (main_table.payment_date AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $${sIdx}::date AND $${eIdx}::date
+        GROUP BY ${bucketExpr}
+        ORDER BY ${bucketExpr} ASC`,
+        values: rtParams,
+      };
+    } else {
+      const revenueTrendParams = [...paymentsCond.params, lookbackInterval];
+      const revenueTrendIntervalIdx = revenueTrendParams.length;
+      qRevenueTrend = {
+        text: `SELECT 
+          TO_CHAR(DATE_TRUNC('month', main_table.payment_date AT TIME ZONE 'Asia/Kolkata'), 'YYYY-MM') as month_key,
+          TO_CHAR(DATE_TRUNC('month', main_table.payment_date AT TIME ZONE 'Asia/Kolkata'), 'Mon') as name,
+          COALESCE(SUM(main_table.amount), 0) as revenue
+        FROM payments main_table ${paymentsCond.join} ${paymentsCond.where}
+          AND main_table.status = 'completed'
+          AND (main_table.payment_date AT TIME ZONE 'Asia/Kolkata') >= (DATE_TRUNC('month', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata') - $${revenueTrendIntervalIdx}::interval)
+        GROUP BY DATE_TRUNC('month', main_table.payment_date AT TIME ZONE 'Asia/Kolkata')
+        ORDER BY DATE_TRUNC('month', main_table.payment_date AT TIME ZONE 'Asia/Kolkata') ASC`,
+        values: revenueTrendParams,
+      };
+    }
+
+    // 7. Recent Activity (Latest 5 actions, filtered by date range if provided)
+    const activityParams = queryParams.length > 0 ? [queryParams[0]] : [];
+    let activityDateWhere = "";
+    if (hasDateFilter) {
+      activityParams.push(filterStart, filterEnd);
+      const sIdx = activityParams.length - 1;
+      const eIdx = activityParams.length;
+      activityDateWhere = `WHERE (all_activities.action_time AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $${sIdx}::date AND $${eIdx}::date`;
+    }
+
     const qRecentActivity = {
       text: `
         SELECT * FROM (
@@ -274,10 +437,11 @@ exports.getOverview = async (req, res) => {
           ${attendanceCond.join}
           ${attendanceCond.where} AND main_table.status = 1
         ) all_activities
+        ${activityDateWhere}
         ORDER BY action_time DESC
         LIMIT 5
       `,
-      values: queryParams.length > 0 ? [queryParams[0]] : [],
+      values: activityParams,
     };
 
     const [
@@ -347,8 +511,12 @@ exports.getOverview = async (req, res) => {
       membershipsResult.rows[0]?.expiring_memberships || 0
     );
 
-    // Continuous 6- or 12-month sequence with zero-fill
-    const continuousMonths = getContinuousMonths(chartMonths);
+    // Continuous bucket sequence with zero-fill (daily/monthly for dateFilter, else 6/12 months)
+    const continuousMonths = hasDateFilter
+      ? (useDailyChart
+          ? getContinuousDays(filterStart, filterEnd)
+          : getContinuousMonthsRange(filterStart, filterEnd))
+      : getContinuousMonths(chartMonths);
 
     const revMap = {};
     revenueTrendResult.rows.forEach((r) => {
@@ -387,17 +555,22 @@ exports.getOverview = async (req, res) => {
           membershipsResult.rows[0]?.expired_memberships || 0
         ),
 
-        memberGrowthText: `${memberGrowthPct > 0 ? "+" : ""}${memberGrowthPct.toFixed(1)}% vs last month`,
+        memberGrowthText: `${memberGrowthPct > 0 ? "+" : ""}${memberGrowthPct.toFixed(1)}% ${hasDateFilter ? "vs prior period" : "vs last month"}`,
         memberGrowthType:
           memberGrowthPct > 0
             ? "positive"
             : memberGrowthPct < 0
               ? "negative"
               : "neutral",
-        expiringText: `${expiringCount} expiring this month`,
+        expiringText: hasDateFilter
+          ? (filterStart === filterEnd
+              ? `${expiringCount} expiring on date`
+              : `${expiringCount} expiring in range`)
+          : `${expiringCount} expiring this month`,
         revenueText: `₹${monthlyRev.toLocaleString("en-IN")} collected`,
       },
       chartMonths,
+      chartGranularity: hasDateFilter ? (useDailyChart ? "day" : "month") : "month",
       memberGrowth: formattedMemberGrowth,
       revenueTrend: formattedRevenueTrend,
       recentActivity: recentActivityFormatted,
