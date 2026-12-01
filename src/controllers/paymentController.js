@@ -111,7 +111,7 @@ const createPayment = async (req, res, next) => {
 
     // 2. Validate member ownership
     const memberCheck = await client.query(
-      `SELECT m.id, b.gym_id, m.full_name, m.phone 
+      `SELECT m.id, b.gym_id, m.full_name, m.email, m.phone 
        FROM members m 
        JOIN branches b ON b.id = m.branch_id 
        WHERE m.id = $1`,
@@ -348,16 +348,17 @@ const createPayment = async (req, res, next) => {
 
     // Post-commit notification (non-blocking)
     try {
-      if (memberCheck.rows[0]?.phone) {
+      if (memberCheck.rows[0]?.email || memberCheck.rows[0]?.phone) {
         await notificationService.sendSubscriptionActivated({
           gymId: effectiveGymId,
           memberId,
+          email: memberCheck.rows[0].email,
           phone: memberCheck.rows[0].phone,
           name: memberCheck.rows[0].full_name,
         });
       }
     } catch (notifError) {
-      console.error("Failed to send subscription SMS:", notifError);
+      console.error("Failed to enqueue subscription notification:", notifError);
     }
 
     return res.status(201).json({

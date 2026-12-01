@@ -285,12 +285,13 @@ const createMember = async (req, res, next) => {
       await notificationService.sendMemberWelcome({
         gymId,
         memberId: result.rows[0].id,
+        email: result.rows[0].email,
         phone: result.rows[0].phone,
         name: result.rows[0].full_name
       });
     } catch (notifError) {
-      console.error("Failed to send welcome SMS:", notifError);
-      // We don't fail the member creation if SMS fails
+      console.error("Failed to enqueue welcome notification:", notifError);
+      // We don't fail the member creation if notification enqueue fails
     }
 
     // Link and convert lead if leadId is passed

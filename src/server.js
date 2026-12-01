@@ -38,6 +38,13 @@ const startServer = async () => {
     const { initAutoExpireJob } = require("./services/membershipExpiryService");
     initAutoExpireJob();
 
+    // Initialize notification queue table, channel handlers, and background worker
+    const notificationQueue = require("./services/notificationQueue");
+    const notificationService = require("./services/notificationService");
+    await notificationQueue.initQueueTable();
+    notificationService.registerQueueHandlers();
+    notificationQueue.startWorker();
+
     server = app.listen(PORT, () => {
       console.log(
         `Server running in ${NODE_ENV.toUpperCase()} mode on http://localhost:${PORT}`
@@ -60,6 +67,13 @@ const startServer = async () => {
 
 const gracefulShutdown = async (signal) => {
   console.log(`\n[Process] Received ${signal}. Starting graceful shutdown...`);
+
+  try {
+    const notificationQueue = require("./services/notificationQueue");
+    notificationQueue.stopWorker();
+  } catch (err) {
+    console.warn("[Process] Error stopping notification queue worker:", err.message);
+  }
 
   // 1. Forceful termination watchdog (failsafe against hung connections)
   const forceExitTimer = setTimeout(() => {

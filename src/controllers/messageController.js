@@ -544,7 +544,7 @@ const sendMessageToMembers = async (req, res, next) => {
   try {
     const { id } = req.params;
     const { testEmail } = req.body;
-    const emailService = require("../services/emailService");
+    const notificationService = require("../services/notificationService");
 
     const msgRes = await pool.query(`
       SELECT 
@@ -609,31 +609,18 @@ const sendMessageToMembers = async (req, res, next) => {
       });
     }
 
-    // Send email via emailService (SMTP)
-    const emailResult = await emailService.sendBroadcastEmail({
+    // Enqueue emails for asynchronous Email queue processing
+    const enqueuedJobs = await notificationService.enqueueBroadcastEmails({
+      message,
       recipients,
-      title: message.title,
-      content: message.content,
-      category: message.category,
-      priority: message.priority,
-      gymName: message.gym_name,
-      branchName: message.branch_name,
     });
 
-    if (!emailResult.success) {
-      return res.status(500).json({
+    if (!enqueuedJobs || enqueuedJobs.length === 0) {
+      return res.status(400).json({
         success: false,
-        message: emailResult.message || "Failed to send email broadcast",
+        message: "No valid email recipients to enqueue",
       });
     }
-
-    // Update message last_sent_at and sent_count
-    await pool.query(
-      `UPDATE messages 
-       SET last_sent_at = NOW(), sent_count = COALESCE(sent_count, 0) + $1, updated_at = NOW() 
-       WHERE id = $2`,
-      [emailResult.sentCount, id]
-    );
 
     // Log notification in notifications table
     try {
@@ -643,8 +630,8 @@ const sendMessageToMembers = async (req, res, next) => {
         [
           message.gym_id,
           req.user?.id || null,
-          `Broadcast Sent: ${message.title}`,
-          `Sent to ${emailResult.sentCount} members via SMTP Email (${message.branch_name || "All Branches"})`,
+          `Broadcast Queued: ${message.title}`,
+          `Queued for ${enqueuedJobs.length} members via Email queue (${message.branch_name || "All Branches"})`,
         ]
       );
     } catch (notifErr) {
@@ -653,11 +640,11 @@ const sendMessageToMembers = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      message: `Message broadcast successfully sent to ${emailResult.sentCount} member(s) via Email (SMTP)!`,
+      message: `Message broadcast queued for ${enqueuedJobs.length} member(s) via Email queue!`,
       data: {
-        sentCount: emailResult.sentCount,
+        queuedCount: enqueuedJobs.length,
         totalRecipients: recipients.length,
-        lastSentAt: new Date(),
+        queuedAt: new Date(),
       },
     });
   } catch (error) {

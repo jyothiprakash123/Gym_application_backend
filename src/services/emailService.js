@@ -41,6 +41,41 @@ class EmailService {
     }
   }
 
+  setTransporter(transporter, isLive = false) {
+    this.transporter = transporter;
+    this.isLive = Boolean(isLive);
+  }
+
+  ensureLiveTransporter() {
+    if (!this.isLive && process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+      this.initTransporter();
+    }
+  }
+
+  getSenderAddress(fromEmail = null) {
+    return (
+      fromEmail ||
+      process.env.SMTP_FROM ||
+      (process.env.MAIL_FROM_EMAIL
+        ? `"${process.env.MAIL_FROM_NAME || "Flezora"}" <${process.env.MAIL_FROM_EMAIL}>`
+        : null) ||
+      (process.env.SMTP_USER
+        ? `"${process.env.MAIL_FROM_NAME || "Flezora"}" <${process.env.SMTP_USER}>`
+        : null) ||
+      '"Flezora" <notifications@flezora.com>'
+    );
+  }
+
+  escapeHtml(str) {
+    if (!str) return "";
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  }
+
   /**
    * Generates a modern branded HTML email template for gym notices
    */
@@ -127,6 +162,150 @@ class EmailService {
   }
 
   /**
+   * Generates a branded HTML email template for transactional notifications
+   */
+  generateTransactionalEmailHtml({ title, memberName, body, gymName, footerNote }) {
+    const safeTitle = this.escapeHtml(title);
+    const safeMemberName = this.escapeHtml(memberName);
+    const safeBody = this.escapeHtml(body);
+    const safeGymName = this.escapeHtml(gymName || "Flezora Fitness Club");
+    const safeFooter = this.escapeHtml(
+      footerNote || "This is an automated notification from Flezora."
+    );
+
+    return `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>${safeTitle}</title>
+      </head>
+      <body style="margin: 0; padding: 0; background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
+        <div style="max-width: 600px; margin: 30px auto; background-color: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.06); border: 1px solid #e2e8f0;">
+          <div style="background: linear-gradient(135deg, #0047FF 0%, #00D2FF 100%); padding: 24px; text-align: center;">
+            <div style="font-size: 22px; font-weight: 800; color: #ffffff; letter-spacing: -0.5px;">${safeGymName}</div>
+          </div>
+          <div style="padding: 28px;">
+            ${safeMemberName ? `<p style="font-size: 14px; color: #64748b; margin-top: 0;">Dear <strong>${safeMemberName}</strong>,</p>` : ""}
+            <h2 style="font-size: 18px; color: #0f172a; margin-top: 0;">${safeTitle}</h2>
+            <p style="font-size: 14.5px; line-height: 1.6; color: #334155; white-space: pre-line;">${safeBody}</p>
+          </div>
+          <div style="background-color: #f1f5f9; padding: 16px 24px; text-align: center; border-top: 1px solid #e2e8f0; font-size: 12px; color: #94a3b8;">
+            <p style="margin: 0;">${safeFooter}</p>
+          </div>
+        </div>
+      </body>
+      </html>
+    `;
+  }
+
+  /**
+   * Send a single email via the configured SMTP transporter.
+   */
+  async sendEmail({ to, toName = "Member", subject, text, html, fromEmail = null }) {
+    if (!to) {
+      return {
+        delivered: false,
+        status: "failed",
+        provider: this.isLive ? "smtp" : "smtp_simulated",
+        error: "Recipient email address is required",
+        retryable: false,
+      };
+    }
+
+    this.ensureLiveTransporter();
+    const sender = this.getSenderAddress(fromEmail);
+    const provider = this.isLive ? "smtp" : "smtp_simulated";
+
+    const mailOptions = {
+      from: sender,
+      to: toName ? `"${toName}" <${to}>` : to,
+      subject,
+      text: text || subject,
+      html,
+    };
+
+    try {
+      const info = await this.transporter.sendMail(mailOptions);
+      const messageId = info?.messageId || `simulated_${Date.now()}`;
+      console.log(`[SMTP] Sent "${subject}" to ${to}. MessageId: ${messageId}`);
+      return {
+        delivered: true,
+        status: "sent",
+        provider,
+        providerMessageId: messageId,
+      };
+    } catch (err) {
+      console.error(`[SMTP Error] Failed to send email to ${to}:`, err.message);
+      return {
+        delivered: false,
+        status: "failed",
+        provider,
+        error: err.message,
+        retryable: true,
+      };
+    }
+  }
+
+  /**
+   * Creates a queue handler for Email jobs processed by notificationQueue.
+   */
+  createQueueHandler({ onBroadcastDelivered = null } = {}) {
+    return async (job) => {
+      const payload = job.payload || {};
+
+      if (job.type === "BROADCAST_NOTICE") {
+        const html = this.generateEmailHtml({
+          title: payload.title,
+          content: payload.content,
+          category: payload.category,
+          priority: payload.priority,
+          gymName: payload.gymName,
+          branchName: payload.branchName,
+          memberName: payload.memberName,
+        });
+
+        const result = await this.sendEmail({
+          to: job.recipient,
+          toName: payload.memberName || "Member",
+          subject: payload.subject || `[Flezora Notice] ${payload.title}`,
+          text: `${payload.title}\n\n${payload.content}\n\nFlezora Notice`,
+          html,
+          fromEmail: payload.fromEmail || null,
+        });
+
+        if (result.delivered && payload.messageId && typeof onBroadcastDelivered === "function") {
+          await onBroadcastDelivered(payload.messageId, job);
+        }
+
+        return result;
+      }
+
+      const subject = payload.subject || payload.title || "Flezora Notification";
+      const body = payload.body || payload.message || payload.content || "";
+      const html =
+        payload.html ||
+        this.generateTransactionalEmailHtml({
+          title: payload.title || subject,
+          memberName: payload.memberName || payload.name,
+          body,
+          gymName: payload.gymName,
+          footerNote: payload.footerNote,
+        });
+
+      return this.sendEmail({
+        to: job.recipient,
+        toName: payload.memberName || payload.name || "Member",
+        subject,
+        text: payload.text || body,
+        html,
+        fromEmail: payload.fromEmail || null,
+      });
+    };
+  }
+
+  /**
    * Broadcast an email message to multiple recipients via SMTP
    */
   async sendBroadcastEmail({
@@ -143,21 +322,6 @@ class EmailService {
       return { success: false, message: "No recipients provided" };
     }
 
-    // Ensure live transporter is initialized if credentials exist
-    if (!this.isLive && process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
-      this.initTransporter();
-    }
-
-    const sender =
-      fromEmail ||
-      process.env.SMTP_FROM ||
-      (process.env.MAIL_FROM_EMAIL
-        ? `"${process.env.MAIL_FROM_NAME || "Flezora"}" <${process.env.MAIL_FROM_EMAIL}>`
-        : null) ||
-      (process.env.SMTP_USER
-        ? `"${process.env.MAIL_FROM_NAME || "Flezora"}" <${process.env.SMTP_USER}>`
-        : null) ||
-      '"Flezora" <notifications@flezora.com>';
     const emailSubject = `[Flezora Notice] ${title}`;
 
     let sentCount = 0;
@@ -177,21 +341,19 @@ class EmailService {
         memberName: recipient.name,
       });
 
-      const mailOptions = {
-        from: sender,
-        to: `"${recipient.name || "Member"}" <${recipient.email}>`,
+      const result = await this.sendEmail({
+        to: recipient.email,
+        toName: recipient.name || "Member",
         subject: emailSubject,
         text: `${title}\n\n${content}\n\nFlezora Notice`,
         html,
-      };
+        fromEmail,
+      });
 
-      try {
-        const info = await this.transporter.sendMail(mailOptions);
-        console.log(`[SMTP] Sent notice "${title}" to ${recipient.email}. MessageId: ${info.messageId || "simulated"}`);
+      if (result.delivered) {
         sentCount++;
-      } catch (err) {
-        console.error(`[SMTP Error] Failed to send email to ${recipient.email}:`, err.message);
-        errors.push({ email: recipient.email, error: err.message });
+      } else {
+        errors.push({ email: recipient.email, error: result.error });
       }
     }
 
@@ -205,3 +367,4 @@ class EmailService {
 }
 
 module.exports = new EmailService();
+module.exports.EmailService = EmailService;
