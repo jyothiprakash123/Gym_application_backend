@@ -412,9 +412,81 @@ const updateGym = async (req, res, next) => {
 // DELETE GYM
 // ======================================================
 
+// ======================================================
+// DEPENDENCY VALIDATION HELPER
+// ======================================================
+
+const getGymDependencies = async (gymId, { activeOnly = false } = {}) => {
+  const activeFilter = (alias) => (activeOnly ? ` AND ${alias}.is_active = true` : "");
+
+  const [branchesRes, membersRes, staffRes, paymentsRes] = await Promise.all([
+    pool.query(
+      `SELECT COUNT(*)::int AS count FROM branches b WHERE b.gym_id = $1${activeFilter("b")}`,
+      [gymId]
+    ),
+    pool.query(
+      `SELECT COUNT(*)::int AS count
+       FROM members m
+       JOIN branches b ON b.id = m.branch_id
+       WHERE b.gym_id = $1${activeFilter("m")}`,
+      [gymId]
+    ),
+    pool.query(
+      `SELECT COUNT(*)::int AS count
+       FROM staff s
+       JOIN branches b ON b.id = s.branch_id
+       WHERE b.gym_id = $1${activeFilter("s")}`,
+      [gymId]
+    ),
+    activeOnly
+      ? Promise.resolve({ rows: [{ count: 0 }] })
+      : pool.query(
+          `SELECT COUNT(*)::int AS count
+           FROM payments p
+           LEFT JOIN branches b ON b.id = p.branch_id
+           WHERE COALESCE(p.gym_id, b.gym_id) = $1`,
+          [gymId]
+        ),
+  ]);
+
+  const dependencies = {
+    branches: branchesRes.rows[0].count,
+    members: membersRes.rows[0].count,
+    staff: staffRes.rows[0].count,
+    payments: paymentsRes.rows[0].count,
+  };
+
+  const nonZero = Object.entries(dependencies)
+    .filter(([, count]) => count > 0)
+    .map(([key, count]) => `${count} ${key}`);
+
+  return { dependencies, nonZero };
+};
+
+// ======================================================
+// DELETE / DEACTIVATE GYM
+// ======================================================
+
 const deleteGym = async (req, res, next) => {
   try {
     const { id } = req.params;
+
+    const existing = await pool.query(`SELECT id FROM gyms WHERE id = $1`, [id]);
+    if (existing.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Gym not found",
+      });
+    }
+
+    const { dependencies, nonZero } = await getGymDependencies(id, { activeOnly: true });
+    if (nonZero.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message: `Cannot deactivate gym with active dependent records: ${nonZero.join(", ")}`,
+        data: { dependencies },
+      });
+    }
 
     // --------------------------------------------------
     // We use soft delete
@@ -434,13 +506,6 @@ const deleteGym = async (req, res, next) => {
       `,
       [id]
     );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "Gym not found",
-      });
-    }
 
     return res.status(200).json({
       success: true,
@@ -462,7 +527,24 @@ const hardDeleteGym = async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    const result = await pool.query(
+    const existing = await pool.query(`SELECT id FROM gyms WHERE id = $1`, [id]);
+    if (existing.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Gym not found",
+      });
+    }
+
+    const { dependencies, nonZero } = await getGymDependencies(id, { activeOnly: false });
+    if (nonZero.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message: `Cannot permanently delete gym with dependent records: ${nonZero.join(", ")}`,
+        data: { dependencies },
+      });
+    }
+
+    await pool.query(
       `
       DELETE FROM gyms
       WHERE id = $1
@@ -470,13 +552,6 @@ const hardDeleteGym = async (req, res, next) => {
       `,
       [id]
     );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "Gym not found",
-      });
-    }
 
     return res.status(200).json({
       success: true,

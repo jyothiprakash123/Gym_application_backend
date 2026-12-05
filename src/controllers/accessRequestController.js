@@ -2,6 +2,7 @@ const pool = require("../config/db");
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const { appendCreatedAtDateFilter } = require("../utils/dateUtils");
+const notificationService = require("../services/notificationService");
 
 /**
  * Generates a clean, secure temporary password meeting enterprise password policies:
@@ -548,6 +549,20 @@ const convertAccessRequest = async (req, res, next) => {
 
     await client.query("COMMIT");
     client.release();
+
+    // Enqueue onboarding credentials email (non-blocking: provisioning succeeds even if mail delivery is delayed)
+    try {
+      await notificationService.sendGymOnboardingCredentials({
+        gymId: newGym.id,
+        email: newUser.email,
+        fullName: newUser.full_name,
+        gymName: newGym.name,
+        branchName: newBranch.name,
+        temporaryPassword: plainPassword,
+      });
+    } catch (mailError) {
+      console.error("[convertAccessRequest] Failed to enqueue onboarding email:", mailError.message);
+    }
 
     return res.status(201).json({
       success: true,

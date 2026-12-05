@@ -977,11 +977,12 @@ const convertLeadToMember = async (req, res, next) => {
       await notificationService.sendMemberWelcome({
         gymId: targetGymId,
         memberId: newMember.id,
+        email: newMember.email,
         phone: newMember.phone,
         name: newMember.full_name,
       });
     } catch (notifError) {
-      console.error("Failed to send welcome SMS:", notifError);
+      console.error("Failed to enqueue welcome notification:", notifError);
     }
 
     return res.status(201).json({

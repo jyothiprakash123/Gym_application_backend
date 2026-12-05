@@ -14,10 +14,12 @@ const {
 const authenticate = require("../middleware/authMiddleware");
 const authorizeRoles = require("../middleware/roleMiddleware");
 const { getAllowedRoles } = require("../config/rbacConfig");
+const { requirePlanModule } = require("../middleware/planMiddleware");
 
 const router = express.Router();
 
 router.use(authenticate);
+router.use(requirePlanModule("leads_crm"));
 
 router.post("/", authorizeRoles(...getAllowedRoles("leads", "create")), createLead);
 router.get("/", authorizeRoles(...getAllowedRoles("leads", "view")), getLeads);

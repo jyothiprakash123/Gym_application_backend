@@ -44,13 +44,13 @@ router.post("/roles", authenticate, authorizeRoles("system-admin", "super-admin"
 router.put("/roles/:id", authenticate, authorizeRoles("system-admin", "super-admin"), updateRole);
 router.delete("/roles/:id", authenticate, authorizeRoles("system-admin", "super-admin"), deleteRole);
 
-// Granular Permissions (system-admin and super-admin only)
-router.get("/granular-permissions", authenticate, authorizeRoles("system-admin", "super-admin"), getGranularPermissions);
+// Granular Permissions (any authenticated user can read their own gym's matrix; only owners can modify)
+router.get("/granular-permissions", authenticate, getGranularPermissions);
 router.put("/granular-permissions", authenticate, authorizeRoles("system-admin", "super-admin"), updateGranularPermissions);
 router.post("/granular-permissions/reset", authenticate, authorizeRoles("system-admin", "super-admin"), resetGymPermissionsToCommon);
 
-// Modules Configuration (On/Off) (system-admin and super-admin only)
-router.get("/modules", authenticate, authorizeRoles("system-admin", "super-admin"), getModulesConfig);
+// Modules Configuration (On/Off) (any authenticated user can read their own gym's enabled modules; only owners can modify)
+router.get("/modules", authenticate, getModulesConfig);
 router.put("/modules", authenticate, authorizeRoles("system-admin", "super-admin"), updateModulesConfig);
 router.post("/modules/reset", authenticate, authorizeRoles("system-admin", "super-admin"), resetGymModulesToCommon);
 

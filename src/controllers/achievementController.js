@@ -16,6 +16,12 @@ exports.getAchievements = async (req, res) => {
     const params = [];
     const countParams = [];
 
+    if (req.user?.role_name !== "system-admin") {
+      conditions.push(`b.gym_id = $${params.length + 1}`);
+      params.push(req.user.gym_id);
+      countParams.push(req.user.gym_id);
+    }
+
     if (search) {
       conditions.push(`(a.title ILIKE $${params.length + 1} OR m.full_name ILIKE $${params.length + 1})`);
       params.push(`%${search}%`);
@@ -68,7 +74,16 @@ exports.getAchievements = async (req, res) => {
 exports.getAchievement = async (req, res) => {
   try {
     const { id } = req.params;
-    const result = await pool.query("SELECT * FROM achievements WHERE id = $1", [id]);
+    const isSystemAdmin = req.user?.role_name === "system-admin";
+    const result = isSystemAdmin
+      ? await pool.query("SELECT * FROM achievements WHERE id = $1", [id])
+      : await pool.query(
+          `SELECT a.* FROM achievements a
+           JOIN members m ON a.member_id = m.id
+           JOIN branches b ON m.branch_id = b.id
+           WHERE a.id = $1 AND b.gym_id = $2`,
+          [id, req.user.gym_id]
+        );
     
     if (result.rows.length === 0) {
       return res.status(404).json({ status: "error", message: "Achievement not found" });
@@ -84,6 +99,16 @@ exports.getAchievement = async (req, res) => {
 exports.createAchievement = async (req, res) => {
   try {
     const { member_id, title, description, date_earned, badge_icon } = req.body;
+
+    if (req.user?.role_name !== "system-admin") {
+      const memberCheck = await pool.query(
+        `SELECT m.id FROM members m JOIN branches b ON m.branch_id = b.id WHERE m.id = $1 AND b.gym_id = $2`,
+        [member_id, req.user.gym_id]
+      );
+      if (memberCheck.rows.length === 0) {
+        return res.status(404).json({ status: "error", message: "Member not found in your gym" });
+      }
+    }
     
     const result = await pool.query(
       `INSERT INTO achievements (member_id, title, description, date_earned, badge_icon) 
@@ -102,13 +127,34 @@ exports.updateAchievement = async (req, res) => {
   try {
     const { id } = req.params;
     const { member_id, title, description, date_earned, badge_icon } = req.body;
+    const isSystemAdmin = req.user?.role_name === "system-admin";
 
-    const result = await pool.query(
-      `UPDATE achievements 
-       SET member_id = $1, title = $2, description = $3, date_earned = $4, badge_icon = $5
-       WHERE id = $6 RETURNING *`,
-      [member_id, title, description, date_earned, badge_icon, id]
-    );
+    if (!isSystemAdmin && member_id) {
+      const memberCheck = await pool.query(
+        `SELECT m.id FROM members m JOIN branches b ON m.branch_id = b.id WHERE m.id = $1 AND b.gym_id = $2`,
+        [member_id, req.user.gym_id]
+      );
+      if (memberCheck.rows.length === 0) {
+        return res.status(404).json({ status: "error", message: "Member not found in your gym" });
+      }
+    }
+
+    const result = isSystemAdmin
+      ? await pool.query(
+          `UPDATE achievements 
+           SET member_id = $1, title = $2, description = $3, date_earned = $4, badge_icon = $5
+           WHERE id = $6 RETURNING *`,
+          [member_id, title, description, date_earned, badge_icon, id]
+        )
+      : await pool.query(
+          `UPDATE achievements a
+           SET member_id = $1, title = $2, description = $3, date_earned = $4, badge_icon = $5
+           FROM members m
+           JOIN branches b ON m.branch_id = b.id
+           WHERE a.id = $6 AND a.member_id = m.id AND b.gym_id = $7
+           RETURNING a.*`,
+          [member_id, title, description, date_earned, badge_icon, id, req.user.gym_id]
+        );
 
     if (result.rows.length === 0) {
       return res.status(404).json({ status: "error", message: "Achievement not found" });
@@ -124,7 +170,17 @@ exports.updateAchievement = async (req, res) => {
 exports.deleteAchievement = async (req, res) => {
   try {
     const { id } = req.params;
-    const result = await pool.query("DELETE FROM achievements WHERE id = $1 RETURNING *", [id]);
+    const isSystemAdmin = req.user?.role_name === "system-admin";
+    const result = isSystemAdmin
+      ? await pool.query("DELETE FROM achievements WHERE id = $1 RETURNING *", [id])
+      : await pool.query(
+          `DELETE FROM achievements a
+           USING members m
+           JOIN branches b ON m.branch_id = b.id
+           WHERE a.id = $1 AND a.member_id = m.id AND b.gym_id = $2
+           RETURNING a.*`,
+          [id, req.user.gym_id]
+        );
     
     if (result.rows.length === 0) {
       return res.status(404).json({ status: "error", message: "Achievement not found" });

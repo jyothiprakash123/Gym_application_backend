@@ -130,12 +130,28 @@ const fetchNotificationsForUser = async (userId, gymId, page = 1, limit = 10, qu
   };
 };
 
+const resolveNotificationGymId = (req) => {
+  const isSystemAdmin = req.user?.role_name === "system-admin";
+  if (isSystemAdmin) {
+    const raw = req.query?.gymId || req.body?.gymId || null;
+    return raw && raw !== "all" ? raw : null;
+  }
+  return req.user?.gym_id || null;
+};
+
 const getNotifications = async (req, res, next) => {
   try {
     const userId = req.user.id;
-    const gymId = req.query.gymId || req.user.gym_id || null;
+    const gymId = resolveNotificationGymId(req);
     const page = parseInt(req.query.page, 10) || 1;
     const limit = parseInt(req.query.limit, 10) || 100;
+
+    if (req.user?.role_name !== "system-admin" && !gymId) {
+      return res.status(403).json({
+        success: false,
+        message: "Access restricted: No gym associated with your account.",
+      });
+    }
 
     await generateExpiringNotifications(userId, gymId);
     const { notifications, pagination } = await fetchNotificationsForUser(userId, gymId, page, limit, req.query);
@@ -155,10 +171,17 @@ const getNotifications = async (req, res, next) => {
 const refreshNotifications = async (req, res, next) => {
   try {
     const userId = req.user.id;
-    const gymId = req.query.gymId || req.body.gymId || req.user.gym_id || null;
+    const gymId = resolveNotificationGymId(req);
     const page = parseInt(req.query.page || req.body.page, 10) || 1;
     const limit = parseInt(req.query.limit || req.body.limit, 10) || 100;
     const dateFilterObj = { ...req.body, ...req.query };
+
+    if (req.user?.role_name !== "system-admin" && !gymId) {
+      return res.status(403).json({
+        success: false,
+        message: "Access restricted: No gym associated with your account.",
+      });
+    }
 
     await generateExpiringNotifications(userId, gymId);
     const { notifications, pagination } = await fetchNotificationsForUser(userId, gymId, page, limit, dateFilterObj);
@@ -180,17 +203,31 @@ const markAsRead = async (req, res, next) => {
   try {
     const { id } = req.params;
     const userId = req.user.id;
+    const isSystemAdmin = req.user?.role_name === "system-admin";
+    const userGymId = req.user?.gym_id || null;
 
-    const notifRes = await pool.query(
-      `
-      SELECT *
-      FROM notifications
-      WHERE id = $1
-        AND (user_id = $2 OR user_id IS NULL OR type IN ('MEMBER_ADDED', 'SUBSCRIPTION_ADDED'))
-      LIMIT 1
-      `,
-      [id, userId]
-    );
+    const notifRes = isSystemAdmin
+      ? await pool.query(
+          `
+          SELECT *
+          FROM notifications
+          WHERE id = $1
+            AND (user_id = $2 OR user_id IS NULL OR type IN ('MEMBER_ADDED', 'SUBSCRIPTION_ADDED'))
+          LIMIT 1
+          `,
+          [id, userId]
+        )
+      : await pool.query(
+          `
+          SELECT *
+          FROM notifications
+          WHERE id = $1
+            AND (user_id = $2 OR user_id IS NULL OR type IN ('MEMBER_ADDED', 'SUBSCRIPTION_ADDED'))
+            AND ($3::uuid IS NULL OR gym_id = $3::uuid OR gym_id IS NULL)
+          LIMIT 1
+          `,
+          [id, userId, userGymId]
+        );
 
     if (notifRes.rowCount === 0) {
       return res.status(404).json({ success: false, message: "Notification not found" });

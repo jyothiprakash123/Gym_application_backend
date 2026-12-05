@@ -1,4 +1,5 @@
 const pool = require("../config/db");
+const { MODULES_CATALOG: DEFAULT_MODULES } = require("../config/modulesCatalog");
 
 // ======================================================
 // GET SIDEBAR MENU ITEMS FOR CURRENT USER ROLE
@@ -426,35 +427,6 @@ const DEFAULT_GRANULAR_PERMISSIONS = {
   }
 };
 
-const DEFAULT_MODULES = [
-  { id: "members", name: "Members Management", path: "/members", icon: "Users", category: "People", description: "Register, manage, track memberships, duplicate & view member profiles", is_enabled: true, plan: "Starter" },
-  { id: "staff", name: "Staff & Trainers", path: "/staff", icon: "Briefcase", category: "People", description: "Manage instructors, front desk staff, payroll and shifts", is_enabled: true, plan: "Growth" },
-  { id: "leads_crm", name: "Leads / CRM", path: "/leads-crm", icon: "Target", category: "People", description: "Capture prospects, conversion pipelines, and sales follow-ups", is_enabled: true, plan: "Growth" },
-  { id: "attendance", name: "Attendance & Check-in", path: "/attendance", icon: "Calendar", category: "Operations", description: "Daily check-ins, manual logs, qr codes, and attendance history", is_enabled: true, plan: "Starter" },
-  { id: "face_fingerprint", name: "Face & Fingerprint Biometric", path: "/face-fingerprint", icon: "Fingerprint", category: "Operations", description: "Biometric device synchronization and access turnstile control", is_enabled: true, plan: "Growth" },
-  { id: "membership_plans", name: "Membership Plans", path: "/membership-plans", icon: "Award", category: "Operations", description: "Create, configure packages, tiers, discounts, and validity", is_enabled: true, plan: "Starter" },
-  { id: "payments", name: "Payments & Invoicing", path: "/payments", icon: "CreditCard", category: "Finance", description: "Payment records, fee collection, tax calculation and receipts", is_enabled: true, plan: "Starter" },
-  { id: "expenses", name: "Expense Tracker", path: "/expenses", icon: "TrendingDown", category: "Finance", description: "Track gym overheads, maintenance, utility bills and equipment costs", is_enabled: true, plan: "Growth" },
-  { id: "equipment", name: "Equipment & Assets", path: "/equipment", icon: "Dumbbell", category: "Operations", description: "Inventory maintenance, servicing logs, warranty & asset values", is_enabled: true, plan: "Pro" },
-  { id: "achievements", name: "Achievements & Badges", path: "/achievements", icon: "Trophy", category: "Engagement", description: "Milestones, badges, streak rewards for member retention", is_enabled: true, plan: "Starter" },
-  { id: "reviews", name: "Reviews & Feedback", path: "/reviews", icon: "Star", category: "Engagement", description: "Collect member testimonials, NPS ratings, and suggestions", is_enabled: true, plan: "Pro" },
-  { id: "billing_invoices", name: "Billing & Invoices", path: "/billing-invoices", icon: "Receipt", category: "Finance", description: "Automated recurring billing, invoicing and GST tax filing", is_enabled: true, plan: "Pro" },
-  { id: "coupons_referrals", name: "Coupons & Referrals", path: "/coupons-referrals", icon: "Tag", category: "Finance", description: "Discount promo codes, member referral rewards program", is_enabled: true, plan: "Pro" },
-  { id: "reports", name: "Analytics & Reports", path: "/reports", icon: "BarChart3", category: "Analytics", description: "Revenue graphs, attendance trends, member growth dashboards", is_enabled: true, plan: "Pro" },
-  { id: "workout_diet_ai", name: "Workout / Diet AI", path: "/workout-diet-ai", icon: "Sparkles", category: "AI Features", description: "AI generated workout routines and personalized nutrition diets", is_enabled: true, plan: "Enterprise" },
-  { id: "ai_support_chatbot", name: "AI Support Chatbot", path: "/ai-support-chatbot", icon: "Bot", category: "AI Features", description: "24/7 AI virtual assistant for inquiries and FAQ responses", is_enabled: true, plan: "Enterprise" },
-  { id: "attendance_insights", name: "Attendance Insights AI", path: "/attendance-insights", icon: "Brain", category: "AI Features", description: "Peak-hour predictions and member attendance behavioral forecasting", is_enabled: true, plan: "Enterprise" },
-  { id: "churn_prediction", name: "Churn Prediction AI", path: "/churn-prediction", icon: "AlertTriangle", category: "AI Features", description: "Detect members at risk of quitting before membership expires", is_enabled: true, plan: "Enterprise" },
-  { id: "revenue_forecast", name: "Revenue Forecast AI", path: "/revenue-forecast", icon: "TrendingUp", category: "AI Features", description: "Financial forecasting and monthly recurring revenue projections", is_enabled: true, plan: "Enterprise" },
-  { id: "trainer_portal", name: "Trainer Portal", path: "/trainer-portal", icon: "GraduationCap", category: "Portals", description: "Dedicated trainer dashboard for client schedules & workout tracking", is_enabled: true, plan: "Enterprise" },
-  { id: "member_portal", name: "Member Portal", path: "/member-portal", icon: "UserCheck", category: "Portals", description: "Member self-service portal for renewal, workouts and attendance", is_enabled: true, plan: "Enterprise" },
-  { id: "notifications", name: "Notification Engine", path: "/notifications", icon: "Bell", category: "System", description: "Automated WhatsApp, SMS, and in-app member expiry reminders", is_enabled: true, plan: "Growth" }
-];
-
-// ======================================================
-// GRANULAR PERMISSIONS HANDLERS (COMMON & GYM SPECIFIC)
-// ======================================================
-
 const getGranularPermissions = async (req, res, next) => {
   try {
     const isSystemAdmin = req.user.role_name === 'system-admin';
@@ -642,6 +614,9 @@ const getModulesConfig = async (req, res, next) => {
 
     let gymInfo = null;
     let gymPlanModules = null;
+    let planPermissions = null;
+    let planFeatureControls = null;
+    let planSidebarVisibility = null;
 
     if (gymId) {
       // Fetch gym details and its billing plan features
@@ -658,9 +633,27 @@ const getModulesConfig = async (req, res, next) => {
           name: gymRes.rows[0].name,
           plan_name: gymRes.rows[0].plan_name || 'Starter'
         };
-        const features = gymRes.rows[0].features;
+        let features = gymRes.rows[0].features;
+        if (typeof features === 'string') {
+          try {
+            features = JSON.parse(features);
+          } catch {
+            features = null;
+          }
+        }
         if (features && Array.isArray(features.modules)) {
           gymPlanModules = features.modules;
+        }
+        if (features && typeof features === 'object' && !Array.isArray(features)) {
+          if (features.permissions && typeof features.permissions === 'object') {
+            planPermissions = features.permissions;
+          }
+          if (features.featureControls && typeof features.featureControls === 'object') {
+            planFeatureControls = features.featureControls;
+          }
+          if (features.sidebarVisibility && typeof features.sidebarVisibility === 'object') {
+            planSidebarVisibility = features.sidebarVisibility;
+          }
         }
       }
     }
@@ -697,23 +690,29 @@ const getModulesConfig = async (req, res, next) => {
       const commonMod = commonMap[defMod.id];
       const specificMod = gymMap[defMod.id];
 
-      const is_enabled = specificMod !== undefined
-        ? specificMod.is_enabled
-        : (commonMod !== undefined ? commonMod.is_enabled : defMod.is_enabled);
+      const globalEnabled = commonMod !== undefined ? commonMod.is_enabled !== false : defMod.is_enabled;
+      const is_enabled = !globalEnabled
+        ? false
+        : (specificMod !== undefined ? specificMod.is_enabled : globalEnabled);
 
       const plan_tier = commonMod?.plan_tier || defMod.plan || "Starter";
 
-      // Check if module is in gym's plan (if gym has a plan)
-      let is_in_plan = true;
-      if (gymPlanModules) {
-        is_in_plan = gymPlanModules.includes(defMod.id) ||
-                     gymPlanModules.includes(defMod.id.replace(/_/g, '')) ||
-                     gymPlanModules.includes(defMod.id.replace(/-/g, '_'));
+      // Check if module is in gym's plan (if gym has a plan); global disable overrides all plans
+      let is_in_plan = globalEnabled;
+      if (is_in_plan) {
+        if (planPermissions && planPermissions[defMod.id] !== undefined) {
+          is_in_plan = Boolean(planPermissions[defMod.id]);
+        } else if (gymPlanModules) {
+          is_in_plan = gymPlanModules.includes(defMod.id) ||
+                       gymPlanModules.includes(defMod.id.replace(/_/g, '')) ||
+                       gymPlanModules.includes(defMod.id.replace(/-/g, '_'));
+        }
       }
 
       return {
         ...defMod,
         is_enabled,
+        global_enabled: globalEnabled,
         plan_tier,
         is_in_plan,
         is_overridden: specificMod !== undefined
@@ -724,6 +723,9 @@ const getModulesConfig = async (req, res, next) => {
       success: true,
       data: {
         modules,
+        planPermissions,
+        planFeatureControls,
+        planSidebarVisibility,
         scope: gymId ? 'gym' : 'common',
         gymId,
         gym: gymInfo,

@@ -4,8 +4,10 @@ const expenseController = require('../controllers/expenseController');
 const authenticate = require('../middleware/authMiddleware');
 const authorizeRoles = require('../middleware/roleMiddleware');
 const { getAllowedRoles } = require('../config/rbacConfig');
+const { requirePlanModule } = require('../middleware/planMiddleware');
 
 router.use(authenticate);
+router.use(requirePlanModule('expenses'));
 
 router.get('/category-breakdown', authorizeRoles(...getAllowedRoles("expenses", "view")), expenseController.getCategoryBreakdown);
 router.get('/net-summary', authorizeRoles(...getAllowedRoles("expenses", "view")), expenseController.getNetSummary);
