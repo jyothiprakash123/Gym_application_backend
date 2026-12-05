@@ -10,6 +10,7 @@ const {
   appendCreatedAtDateFilter,
 } = require("../utils/dateUtils");
 const { generateNextInvoiceNumber } = require("../utils/invoiceUtils");
+const { calculateGstBreakdown, getGymGstConfig } = require("../utils/gstUtils");
 
 // Standardized allowed payment modes mapping
 const ALLOWED_PAYMENT_MODES = {
@@ -269,6 +270,26 @@ const createPayment = async (req, res, next) => {
       planName = req.body.planName || notes || "Gym Fee Payment";
     }
 
+    // 2b. Compute GST breakdown from gym's gst_config (or explicit request overrides)
+    const gstConfig = await getGymGstConfig(client, effectiveGymId);
+    const resolvedGstRate =
+      req.body.gstRate !== undefined && req.body.gstRate !== null && req.body.gstRate !== ""
+        ? Number(req.body.gstRate)
+        : gstConfig.defaultTaxRate;
+    const resolvedGstType =
+      req.body.gstType || req.body.gst_type || gstConfig.defaultGstType || "intra";
+    const resolvedTaxInclusive =
+      req.body.taxInclusive !== undefined
+        ? Boolean(req.body.taxInclusive)
+        : gstConfig.taxInclusive;
+
+    const gst = calculateGstBreakdown({
+      amount: numAmount,
+      gstRate: resolvedGstRate,
+      gstType: resolvedGstType,
+      taxInclusive: resolvedTaxInclusive,
+    });
+
     // 3. Insert Payment record inside transaction
     const paymentResult = await client.query(
       `
@@ -278,13 +299,21 @@ const createPayment = async (req, res, next) => {
         gym_id,
         branch_id,
         amount,
+        taxable_amount,
+        gst_rate,
+        gst_type,
+        cgst_amount,
+        sgst_amount,
+        igst_amount,
+        total_tax,
+        gstin,
         payment_mode,
         payment_ref,
         notes,
         created_by,
         status
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
       RETURNING *
       `,
       [
@@ -292,7 +321,15 @@ const createPayment = async (req, res, next) => {
         actualMembershipId || null,
         effectiveGymId,
         branchId,
-        numAmount,
+        gst.totalAmount,
+        gst.taxableAmount,
+        gst.gstRate,
+        gst.gstType,
+        gst.cgstAmount,
+        gst.sgstAmount,
+        gst.igstAmount,
+        gst.totalTax,
+        gstConfig.gstin || null,
         normalizedPaymentMode,
         paymentRef || null,
         notes || null,
@@ -319,12 +356,20 @@ const createPayment = async (req, res, next) => {
         amount,
         subtotal,
         total,
+        taxable_amount,
+        gst_rate,
+        gst_type,
+        cgst_amount,
+        sgst_amount,
+        igst_amount,
+        total_tax,
+        gstin,
         payment_mode,
         status,
         issued_date,
         issued_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CURRENT_DATE, NOW())
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, CURRENT_DATE, NOW())
       RETURNING *
       `,
       [
@@ -334,9 +379,17 @@ const createPayment = async (req, res, next) => {
         branchId,
         memberId,
         planName,
-        numAmount,
-        numAmount,
-        numAmount,
+        gst.totalAmount,
+        gst.taxableAmount,
+        gst.totalAmount,
+        gst.taxableAmount,
+        gst.gstRate,
+        gst.gstType,
+        gst.cgstAmount,
+        gst.sgstAmount,
+        gst.igstAmount,
+        gst.totalTax,
+        gstConfig.gstin || null,
         normalizedPaymentMode,
         invoiceStatus,
       ]

@@ -46,7 +46,7 @@ router.get(
 router.get(
   "/:id",
   authenticate,
-  authorizeRoles("system-admin", "super-admin", "admin"),
+  requirePermission("branches", "view"),
   getBranchById
 );
 
@@ -57,7 +57,7 @@ router.get(
 router.put(
   "/:id",
   authenticate,
-  authorizeRoles("system-admin", "super-admin", "admin"),
+  requirePermission("branches", "edit"),
   updateBranch
 );
 
@@ -68,7 +68,7 @@ router.put(
 router.delete(
   "/:id",
   authenticate,
-  authorizeRoles("system-admin", "super-admin"),
+  requirePermission("branches", "delete"),
   deleteBranch
 );
 
@@ -79,7 +79,7 @@ router.delete(
 router.delete(
   "/:id/hard",
   authenticate,
-  authorizeRoles("system-admin", "super-admin", "admin"),
+  authorizeRoles("system-admin", "super-admin"),
   hardDeleteBranch
 );
 

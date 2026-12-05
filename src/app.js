@@ -27,6 +27,7 @@ const messageRoutes = require("./routes/messageRoutes");
 const invoiceRoutes = require("./routes/invoiceRoutes");
 const accessRequestRoutes = require("./routes/accessRequestRoutes");
 const locationRoutes = require("./routes/locationRoutes");
+const memberPortalRoutes = require("./routes/memberPortalRoutes");
 
 const authenticate = require("./middleware/authMiddleware");
 const authorizeRoles = require("./middleware/roleMiddleware");
@@ -241,6 +242,7 @@ app.use("/api/billing-plans", billingPlanRoutes);
 app.use("/api/messages", messageRoutes);
 app.use("/api/access-requests", accessRequestRoutes);
 app.use("/api/locations", locationRoutes);
+app.use("/api/member-portal", memberPortalRoutes);
 
 // ======================================================
 // SUPER ADMIN TEST ROUTE

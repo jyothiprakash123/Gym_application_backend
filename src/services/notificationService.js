@@ -247,6 +247,64 @@ class NotificationService {
 
     return jobs;
   }
+
+  /**
+   * 3. Gym Onboarding Credentials Notification (sent when System Admin converts an access request)
+   */
+  async sendGymOnboardingCredentials({
+    gymId,
+    email,
+    fullName,
+    gymName,
+    branchName,
+    temporaryPassword,
+    loginUrl,
+  }) {
+    if (!email) return null;
+    this.registerQueueHandlers();
+
+    const portalUrl = loginUrl || process.env.CLIENT_URL || "http://localhost:5173";
+    const body = [
+      `Hi ${fullName || "Gym Owner"},`,
+      ``,
+      `Your Flezora portal for "${gymName}" (${branchName || "Main Branch"}) is now ready!`,
+      ``,
+      `Login URL: ${portalUrl}/login`,
+      `Login Email: ${email}`,
+      `Temporary Password: ${temporaryPassword}`,
+      ``,
+      `Please log in and change your password after your first sign-in.`,
+    ].join("\n");
+
+    const job = await notificationQueue.enqueue({
+      channel: "email",
+      type: "GYM_ONBOARDING_CREDENTIALS",
+      gymId,
+      recipient: email,
+      payload: {
+        title: `Welcome to Flezora — ${gymName} Portal Ready`,
+        subject: `Your Flezora Portal Credentials for ${gymName}`,
+        memberName: fullName,
+        gymName,
+        branchName,
+        body,
+      },
+      autoProcess: true,
+    });
+
+    await this.logNotification({
+      gymId,
+      memberId: null,
+      type: "GYM_ONBOARDING_CREDENTIALS",
+      channel: "email",
+      recipient: email,
+      message: `Onboarding credentials queued for ${email}`,
+      status: "QUEUED",
+      title: "Onboarding Credentials Email Queued",
+    });
+
+    return job;
+  }
 }
 
 module.exports = new NotificationService();

@@ -56,6 +56,7 @@ const login = async (req, res, next) => {
         u.last_login,
         r.name AS role_name,
         g.name AS gym_name,
+        g.logo_url AS gym_logo_url,
         b.name AS branch_name
       FROM users u
       LEFT JOIN roles r
@@ -211,6 +212,7 @@ const login = async (req, res, next) => {
           phone: user.phone,
           gym_id: user.gym_id,
           gym_name: user.gym_name || null,
+          gym_logo_url: user.gym_logo_url || null,
           branch_id: user.branch_id,
           branch_name: user.branch_name || null,
 
@@ -461,6 +463,7 @@ const me = async (req, res) => {
         phone: req.user.phone,
         gym_id: req.user.gym_id,
         gym_name: req.user.gym_name || null,
+        gym_logo_url: req.user.gym_logo_url || null,
         branch_id: req.user.branch_id,
         branch_name: req.user.branch_name || null,
 

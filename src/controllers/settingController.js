@@ -1,4 +1,5 @@
 const pool = require("../config/db");
+const { isValidGstin } = require("../utils/gstUtils");
 
 // ======================================================
 // GET SETTINGS
@@ -6,7 +7,8 @@ const pool = require("../config/db");
 
 const getSettings = async (req, res, next) => {
   try {
-    const gymId = req.query.gymId || null;
+    const isSystemAdmin = req.user?.role_name === "system-admin";
+    const gymId = isSystemAdmin ? (req.query.gymId || null) : (req.user?.gym_id || null);
 
     let query = `
       SELECT id, gym_id, key, value, updated_at
@@ -49,6 +51,7 @@ const upsertSetting = async (req, res, next) => {
     }
 
     const { gymId, key, value } = req.body;
+    const targetGymId = userRole === "system-admin" ? (gymId || null) : (req.user?.gym_id || null);
 
     if (!key) {
       return res.status(400).json({
@@ -57,13 +60,23 @@ const upsertSetting = async (req, res, next) => {
       });
     }
 
+    if (key === "gst_config") {
+      const parsedVal = typeof value === "string" ? JSON.parse(value) : (value || {});
+      if (!isValidGstin(parsedVal.gstin)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid GSTIN format. Expected 15-character Indian GSTIN (e.g. 33AABCF1234F1Z9).",
+        });
+      }
+    }
+
     // Check if it exists
     let existQuery = `SELECT id FROM settings WHERE key = $1`;
     const existParams = [key];
 
-    if (gymId) {
+    if (targetGymId) {
       existQuery += ` AND gym_id = $2`;
-      existParams.push(gymId);
+      existParams.push(targetGymId);
     } else {
       existQuery += ` AND gym_id IS NULL`;
     }
@@ -71,6 +84,8 @@ const upsertSetting = async (req, res, next) => {
     const existResult = await pool.query(existQuery, existParams);
 
     let result;
+    const serializedValue =
+      value !== null && typeof value === "object" ? JSON.stringify(value) : value;
 
     if (existResult.rows.length > 0) {
       // Update
@@ -82,7 +97,7 @@ const upsertSetting = async (req, res, next) => {
         WHERE id = $2
         RETURNING id, gym_id, key, value, updated_at
         `,
-        [value, id]
+        [serializedValue, id]
       );
     } else {
       // Insert
@@ -92,7 +107,7 @@ const upsertSetting = async (req, res, next) => {
         VALUES ($1, $2, $3)
         RETURNING id, gym_id, key, value, updated_at
         `,
-        [gymId || null, key, value]
+        [targetGymId || null, key, serializedValue]
       );
     }
 
