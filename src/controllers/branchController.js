@@ -261,10 +261,18 @@ const getBranches = async (req, res, next) => {
     const sortField = ALLOWED_SORT_FIELDS[req.query.sort_by] || "b.created_at";
     const sortDir = req.query.sort_dir === "asc" ? "ASC" : "DESC";
 
-    // Total Count Query
-    const countQuery = `SELECT COUNT(*) ${baseQuery}`;
-    const countResult = await pool.query(countQuery, countParams);
-    const totalItems = parseInt(countResult.rows[0].count, 10);
+    // Total & Stats Query
+    const statsQuery = `
+      SELECT
+        COUNT(*)::int AS total_items,
+        COUNT(CASE WHEN b.is_active = true THEN 1 END)::int AS active_items,
+        COUNT(CASE WHEN b.is_active = false THEN 1 END)::int AS inactive_items
+      ${baseQuery}
+    `;
+    const statsResult = await pool.query(statsQuery, countParams);
+    const totalItems = parseInt(statsResult.rows[0]?.total_items, 10) || 0;
+    const activeBranches = parseInt(statsResult.rows[0]?.active_items, 10) || 0;
+    const inactiveBranches = parseInt(statsResult.rows[0]?.inactive_items, 10) || 0;
     const totalPages = Math.ceil(totalItems / limit);
 
     // Data Query
@@ -300,6 +308,11 @@ const getBranches = async (req, res, next) => {
       success: true,
       data: {
         branches: result.rows,
+        stats: {
+          totalBranches: totalItems,
+          activeBranches,
+          inactiveBranches,
+        },
         pagination: {
           totalItems,
           totalPages,
@@ -341,6 +354,7 @@ const getBranchById = async (req, res, next) => {
         g.name as gym_name
       FROM branches b
       LEFT JOIN gyms g ON g.id = b.gym_id
+      LEFT JOIN users cb ON cb.id = b.created_by
       WHERE b.id = $1
     `;
     const params = [id];

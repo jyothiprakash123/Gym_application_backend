@@ -405,10 +405,20 @@ const getStaff = async (req, res, next) => {
     const sortField = ALLOWED_SORT_FIELDS[req.query.sort_by] || "s.created_at";
     const sortDir = req.query.sort_dir === "asc" ? "ASC" : "DESC";
 
-    // Total Count Query
-    const countQuery = `SELECT COUNT(*) ${baseQuery}`;
-    const countResult = await pool.query(countQuery, countParams);
-    const totalItems = parseInt(countResult.rows[0].count, 10);
+    // Total & Stats Query
+    const statsQuery = `
+      SELECT
+        COUNT(*)::int AS total_items,
+        COUNT(CASE WHEN s.is_active = true THEN 1 END)::int AS active_items,
+        COUNT(CASE WHEN s.is_active = false THEN 1 END)::int AS inactive_items,
+        COUNT(CASE WHEN LOWER(COALESCE(r.name, '')) = 'trainer' OR LOWER(COALESCE(s.designation, '')) LIKE '%trainer%' THEN 1 END)::int AS trainer_items
+      ${baseQuery}
+    `;
+    const statsResult = await pool.query(statsQuery, countParams);
+    const totalItems = parseInt(statsResult.rows[0]?.total_items, 10) || 0;
+    const activeStaff = parseInt(statsResult.rows[0]?.active_items, 10) || 0;
+    const inactiveStaff = parseInt(statsResult.rows[0]?.inactive_items, 10) || 0;
+    const trainers = parseInt(statsResult.rows[0]?.trainer_items, 10) || 0;
     const totalPages = Math.ceil(totalItems / limit);
 
     // Data Query
@@ -447,6 +457,12 @@ const getStaff = async (req, res, next) => {
       success: true,
       data: {
         staff: result.rows,
+        stats: {
+          totalStaff: totalItems,
+          activeStaff,
+          inactiveStaff,
+          trainers,
+        },
         pagination: {
           totalItems,
           totalPages,
@@ -496,6 +512,8 @@ const getStaffById = async (req, res, next) => {
         ON g.id = b.gym_id
       LEFT JOIN roles r
         ON r.id = s.role_id
+      LEFT JOIN users cb
+        ON cb.id = s.created_by
       WHERE s.id = $1
     `;
     const params = [id];
