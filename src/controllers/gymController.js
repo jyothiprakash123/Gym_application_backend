@@ -208,7 +208,13 @@ const getGyms = async (req, res, next) => {
       baseQuery += ` WHERE ` + conditions.join(" AND ");
     }
 
-    let countQuery = `SELECT COUNT(*) ${baseQuery}`;
+    const statsQuery = `
+      SELECT
+        COUNT(*)::int AS total_items,
+        COUNT(CASE WHEN is_active = true THEN 1 END)::int AS active_items,
+        COUNT(CASE WHEN is_active = false THEN 1 END)::int AS inactive_items
+      ${baseQuery}
+    `;
     
     let dataQuery = `
       SELECT
@@ -234,8 +240,10 @@ const getGyms = async (req, res, next) => {
 
     queryParams.push(limit, offset);
 
-    const countResult = await pool.query(countQuery, countParams);
-    const total = parseInt(countResult.rows[0].count, 10);
+    const statsResult = await pool.query(statsQuery, countParams);
+    const total = parseInt(statsResult.rows[0]?.total_items, 10) || 0;
+    const activeGyms = parseInt(statsResult.rows[0]?.active_items, 10) || 0;
+    const inactiveGyms = parseInt(statsResult.rows[0]?.inactive_items, 10) || 0;
 
     const result = await pool.query(dataQuery, queryParams);
 
@@ -243,6 +251,11 @@ const getGyms = async (req, res, next) => {
       success: true,
       data: {
         gyms: result.rows,
+        stats: {
+          totalGyms: total,
+          activeGyms,
+          inactiveGyms,
+        },
         pagination: {
           totalItems: total,
           total,

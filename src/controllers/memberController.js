@@ -480,10 +480,20 @@ const getMembers = async (req, res, next) => {
     const sortField = ALLOWED_SORT_FIELDS[req.query.sort_by] || "m.created_at";
     const sortDir = req.query.sort_dir === "asc" ? "ASC" : "DESC";
 
-    // Total Count Query
-    const countQuery = `SELECT COUNT(*) ${baseQuery}`;
-    const countResult = await pool.query(countQuery, countParams);
-    const totalItems = parseInt(countResult.rows[0].count, 10);
+    // Total & Stats Query
+    const statsQuery = `
+      SELECT
+        COUNT(*)::int AS total_items,
+        COUNT(CASE WHEN m.is_active = true THEN 1 END)::int AS active_items,
+        COUNT(CASE WHEN active_plan.plan_name IS NOT NULL THEN 1 END)::int AS on_plan_items,
+        COUNT(CASE WHEN active_plan.expiry_date IS NOT NULL AND active_plan.membership_status <> 'on_hold' AND active_plan.expiry_date >= CURRENT_DATE AND active_plan.expiry_date <= CURRENT_DATE + INTERVAL '7 days' THEN 1 END)::int AS expiring_7_days_items
+      ${baseQuery}
+    `;
+    const statsResult = await pool.query(statsQuery, countParams);
+    const totalItems = parseInt(statsResult.rows[0]?.total_items, 10) || 0;
+    const activeMembers = parseInt(statsResult.rows[0]?.active_items, 10) || 0;
+    const membersOnPlan = parseInt(statsResult.rows[0]?.on_plan_items, 10) || 0;
+    const expiringIn7Days = parseInt(statsResult.rows[0]?.expiring_7_days_items, 10) || 0;
     const totalPages = Math.ceil(totalItems / limit);
 
     // Data Query
@@ -535,6 +545,12 @@ const getMembers = async (req, res, next) => {
       success: true,
       data: {
         members: result.rows,
+        stats: {
+          totalMembers: totalItems,
+          activeMembers,
+          membersOnPlan,
+          expiringIn7Days,
+        },
         pagination: {
           totalItems,
           totalPages,
@@ -559,6 +575,10 @@ const exportMembers = async (req, res, next) => {
     const joinDate = req.query.joinDate || "all";
     const branchId = req.query.branchId;
     const gymId = req.query.gymId;
+    const idsParam = req.query.ids;
+    const selectedIds = typeof idsParam === "string"
+      ? idsParam.split(",").map((id) => id.trim()).filter(Boolean)
+      : [];
 
     let baseQuery = `FROM members m 
     LEFT JOIN branches b ON b.id = m.branch_id 
@@ -659,6 +679,13 @@ const exportMembers = async (req, res, next) => {
     } else if (joinDate === 'thisYear') {
       baseQuery += hasWhere ? ` AND EXTRACT(YEAR FROM m.join_date) = EXTRACT(YEAR FROM NOW())` : ` WHERE EXTRACT(YEAR FROM m.join_date) = EXTRACT(YEAR FROM NOW())`;
       hasWhere = true;
+    }
+
+    // Optional selected member IDs filter
+    if (selectedIds.length > 0) {
+      baseQuery += hasWhere ? ` AND m.id::text = ANY($${dataParams.length + 1}::text[])` : ` WHERE m.id::text = ANY($${dataParams.length + 1}::text[])`;
+      hasWhere = true;
+      dataParams.push(selectedIds);
     }
 
     const dataQuery = `
@@ -1111,6 +1138,8 @@ const getMemberById = async (req, res, next) => {
         ON b.id = m.branch_id
       LEFT JOIN gyms g
         ON g.id = b.gym_id
+      LEFT JOIN users cb
+        ON cb.id = m.created_by
       LEFT JOIN LATERAL (
         SELECT 
           mp.name as plan_name, 
