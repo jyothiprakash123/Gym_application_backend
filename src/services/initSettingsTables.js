@@ -181,6 +181,29 @@ const initSettingsTables = async () => {
       `, [sysAdminRoleRes.rows[0].id, accessReqMenuItemId]);
     }
 
+    // 4c. Ensure Workflow (Overall Application Flow) menu item exists for all roles
+    const workflowMenuCheck = await pool.query("SELECT id FROM menu_items WHERE path = '/workflow'");
+    let workflowMenuItemId;
+    if (workflowMenuCheck.rows.length === 0) {
+      const insertWorkflowMenu = await pool.query(`
+        INSERT INTO menu_items (id, type, path, icon, text, plan, required_role, sort_order)
+        VALUES (gen_random_uuid(), 'link', '/workflow', 'GitBranch', 'Workflow', 'Starter', NULL, 19)
+        RETURNING id
+      `);
+      workflowMenuItemId = insertWorkflowMenu.rows[0].id;
+    } else {
+      workflowMenuItemId = workflowMenuCheck.rows[0].id;
+      await pool.query("UPDATE menu_items SET required_role = NULL WHERE id = $1", [workflowMenuItemId]);
+    }
+
+    for (const roleRow of allRoles.rows) {
+      await pool.query(`
+        INSERT INTO role_menu_items (role_id, menu_item_id)
+        VALUES ($1, $2)
+        ON CONFLICT DO NOTHING
+      `, [roleRow.id, workflowMenuItemId]);
+    }
+
     // 5. Seed Common defaults in gym_module_configs if none exist
     const commonCountRes = await pool.query(`
       SELECT COUNT(*) as count FROM gym_module_configs WHERE gym_id IS NULL;
@@ -197,10 +220,16 @@ const initSettingsTables = async () => {
         `, [mod.id, mod.name, mod.category, mod.path, mod.is_enabled, mod.plan_tier]);
       }
     } else {
-      // Ensure messages module config exists
+      // Ensure messages & workflow module configs exist
       await pool.query(`
         INSERT INTO gym_module_configs (gym_id, module_id, module_name, category, path, is_enabled, plan_tier)
         VALUES (NULL, 'messages', 'Messages & Notices', 'MODULE SETTINGS', '/messages', true, 'Starter')
+        ON CONFLICT (COALESCE(gym_id, '00000000-0000-0000-0000-000000000000'), module_id)
+        DO NOTHING;
+      `);
+      await pool.query(`
+        INSERT INTO gym_module_configs (gym_id, module_id, module_name, category, path, is_enabled, plan_tier)
+        VALUES (NULL, 'workflow', 'Workflow', 'System', '/workflow', true, 'Starter')
         ON CONFLICT (COALESCE(gym_id, '00000000-0000-0000-0000-000000000000'), module_id)
         DO NOTHING;
       `);

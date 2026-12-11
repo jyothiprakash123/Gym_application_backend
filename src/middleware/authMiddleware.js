@@ -44,12 +44,15 @@ const authenticate = async (req, res, next) => {
         r.name AS role_name,
         g.name AS gym_name,
         g.logo_url AS gym_logo_url,
+        bp.name AS billing_plan_name,
         b.name AS branch_name
       FROM users u
       LEFT JOIN roles r
         ON r.id = u.role_id
       LEFT JOIN gyms g
         ON g.id = u.gym_id
+      LEFT JOIN billing_plans bp
+        ON bp.id = g.billing_plan_id
       LEFT JOIN branches b
         ON b.id = u.branch_id
       WHERE u.id = $1
