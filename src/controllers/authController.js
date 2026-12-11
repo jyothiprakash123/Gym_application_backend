@@ -57,12 +57,15 @@ const login = async (req, res, next) => {
         r.name AS role_name,
         g.name AS gym_name,
         g.logo_url AS gym_logo_url,
+        bp.name AS billing_plan_name,
         b.name AS branch_name
       FROM users u
       LEFT JOIN roles r
         ON r.id = u.role_id
       LEFT JOIN gyms g
         ON g.id = u.gym_id
+      LEFT JOIN billing_plans bp
+        ON bp.id = g.billing_plan_id
       LEFT JOIN branches b
         ON b.id = u.branch_id
       WHERE LOWER(u.email) = $1
@@ -213,6 +216,7 @@ const login = async (req, res, next) => {
           gym_id: user.gym_id,
           gym_name: user.gym_name || null,
           gym_logo_url: user.gym_logo_url || null,
+          billing_plan_name: user.billing_plan_name || null,
           branch_id: user.branch_id,
           branch_name: user.branch_name || null,
 
@@ -464,6 +468,7 @@ const me = async (req, res) => {
         gym_id: req.user.gym_id,
         gym_name: req.user.gym_name || null,
         gym_logo_url: req.user.gym_logo_url || null,
+        billing_plan_name: req.user.billing_plan_name || null,
         branch_id: req.user.branch_id,
         branch_name: req.user.branch_name || null,
 

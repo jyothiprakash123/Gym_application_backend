@@ -31,13 +31,14 @@ const MODULES_CATALOG = [
   { id: "member_portal", name: "Member Portal", path: "/member-portal", icon: "UserCheck", category: "Portals", description: "Member self-service portal for renewal, workouts and attendance", is_enabled: true, plan: "Enterprise" },
   { id: "notifications", name: "Notifications", path: "/notifications", icon: "Bell", category: "System", description: "Automated WhatsApp, SMS, and in-app member expiry reminders", is_enabled: true, plan: "Growth" },
   { id: "settings", name: "Settings", path: "/settings", icon: "Settings", category: "System", description: "Organization settings, roles, preferences, and platform configuration", is_enabled: true, plan: "Starter" },
+  { id: "workflow", name: "Workflow", path: "/workflow", icon: "GitBranch", category: "System", description: "Overall application flow diagram and module availability by subscription plan", is_enabled: true, plan: "Starter" },
 ];
 
 const DEFAULT_PLAN_MODULES = {
-  Starter: ["dashboard", "members", "attendance", "membership_plans", "payments", "notifications", "settings"],
-  Growth: ["dashboard", "members", "attendance", "membership_plans", "payments", "gym", "branches", "staff", "leads_crm", "expenses", "notifications", "settings"],
-  Pro: ["dashboard", "members", "attendance", "membership_plans", "payments", "gym", "branches", "staff", "leads_crm", "expenses", "notifications", "settings"],
-  Enterprise: ["dashboard", "members", "attendance", "membership_plans", "payments", "gym", "branches", "staff", "leads_crm", "expenses", "notifications", "settings"],
+  Starter: ["dashboard", "members", "attendance", "membership_plans", "payments", "notifications", "settings", "workflow"],
+  Growth: ["dashboard", "members", "attendance", "membership_plans", "payments", "gym", "branches", "staff", "leads_crm", "expenses", "notifications", "settings", "workflow"],
+  Pro: ["dashboard", "members", "attendance", "membership_plans", "payments", "gym", "branches", "staff", "leads_crm", "expenses", "notifications", "settings", "workflow"],
+  Enterprise: ["dashboard", "members", "attendance", "membership_plans", "payments", "gym", "branches", "staff", "leads_crm", "expenses", "notifications", "settings", "workflow"],
 };
 
 module.exports = {
