@@ -115,7 +115,7 @@ class NotificationService {
   /**
    * 1. Member Added Notification (Email prioritized via queue; SMS enqueued safely without marking sent)
    */
-  async sendMemberWelcome({ gymId, memberId, email = null, phone = null, name, gymName = "Flezora" }) {
+  async sendMemberWelcome({ gymId, memberId, email = null, phone = null, name, gymName = "FlexAura" }) {
     this.registerQueueHandlers();
     const message = `Hi ${name}, welcome to ${gymName}! Your membership profile has been successfully created.`;
     const jobs = {};
@@ -183,7 +183,7 @@ class NotificationService {
   /**
    * 2. Subscription Added Notification (Email prioritized via queue; SMS enqueued safely without marking sent)
    */
-  async sendSubscriptionActivated({ gymId, memberId, email = null, phone = null, name, gymName = "Flezora" }) {
+  async sendSubscriptionActivated({ gymId, memberId, email = null, phone = null, name, gymName = "FlexAura" }) {
     this.registerQueueHandlers();
     const message = `Hi ${name}, your ${gymName} subscription has been successfully activated. Thank you!`;
     const jobs = {};
@@ -267,7 +267,7 @@ class NotificationService {
     const body = [
       `Hi ${fullName || "Gym Owner"},`,
       ``,
-      `Your Flezora portal for "${gymName}" (${branchName || "Main Branch"}) is now ready!`,
+      `Your FlexAura portal for "${gymName}" (${branchName || "Main Branch"}) is now ready!`,
       ``,
       `Login URL: ${portalUrl}/login`,
       `Login Email: ${email}`,
@@ -282,8 +282,8 @@ class NotificationService {
       gymId,
       recipient: email,
       payload: {
-        title: `Welcome to Flezora — ${gymName} Portal Ready`,
-        subject: `Your Flezora Portal Credentials for ${gymName}`,
+        title: `Welcome to FlexAura — ${gymName} Portal Ready`,
+        subject: `Your FlexAura Portal Credentials for ${gymName}`,
         memberName: fullName,
         gymName,
         branchName,

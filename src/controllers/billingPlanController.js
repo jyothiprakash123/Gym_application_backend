@@ -6,17 +6,26 @@ const { appendCreatedAtDateFilter } = require("../utils/dateUtils");
 // ======================================================
 const createBillingPlan = async (req, res, next) => {
   try {
-    const { name, price_monthly, price_yearly, max_branches, max_members, features, is_active } = req.body;
+    const { name, price_monthly, price_yearly, max_gyms, max_branches, max_members, features, is_active } = req.body;
     
     if (!name || price_monthly === undefined) {
       return res.status(400).json({ success: false, message: "Name and monthly price are required" });
     }
 
     const result = await pool.query(
-      `INSERT INTO billing_plans (name, price_monthly, price_yearly, max_branches, max_members, features, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, true))
+      `INSERT INTO billing_plans (name, price_monthly, price_yearly, max_gyms, max_branches, max_members, features, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, true))
        RETURNING *`,
-      [name, price_monthly, price_yearly || 0, max_branches || -1, max_members || -1, features ? JSON.stringify(features) : '{}', is_active]
+      [
+        name,
+        price_monthly,
+        price_yearly || 0,
+        max_gyms !== undefined && max_gyms !== null ? max_gyms : 1,
+        max_branches !== undefined && max_branches !== null ? max_branches : -1,
+        max_members !== undefined && max_members !== null ? max_members : -1,
+        features ? JSON.stringify(features) : '{}',
+        is_active
+      ]
     );
 
     return res.status(201).json({ success: true, message: "Billing plan created", data: { billingPlan: result.rows[0] } });
@@ -92,16 +101,17 @@ const getBillingPlanById = async (req, res, next) => {
 const updateBillingPlan = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { name, price_monthly, price_yearly, max_branches, max_members, features, is_active } = req.body;
+    const { name, price_monthly, price_yearly, max_gyms, max_branches, max_members, features, is_active } = req.body;
 
     const result = await pool.query(
       `UPDATE billing_plans 
        SET name = COALESCE($1, name), price_monthly = COALESCE($2, price_monthly), 
-           price_yearly = COALESCE($3, price_yearly), max_branches = COALESCE($4, max_branches),
-           max_members = COALESCE($5, max_members), features = COALESCE($6, features), 
-           is_active = COALESCE($7, is_active)
-       WHERE id = $8 RETURNING *`,
-      [name, price_monthly, price_yearly, max_branches, max_members, features ? JSON.stringify(features) : null, is_active, id]
+           price_yearly = COALESCE($3, price_yearly), max_gyms = COALESCE($4, max_gyms),
+           max_branches = COALESCE($5, max_branches),
+           max_members = COALESCE($6, max_members), features = COALESCE($7, features), 
+           is_active = COALESCE($8, is_active)
+       WHERE id = $9 RETURNING *`,
+      [name, price_monthly, price_yearly, max_gyms, max_branches, max_members, features ? JSON.stringify(features) : null, is_active, id]
     );
 
     if (result.rows.length === 0) return res.status(404).json({ success: false, message: "Not found" });

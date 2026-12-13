@@ -39,7 +39,7 @@ test("Email queue processes broadcast and transactional emails via EmailService"
       content: "Gym opens at 8 AM tomorrow.",
       category: "Closure / Holiday",
       priority: "Normal",
-      gymName: "Flezora Test Gym",
+      gymName: "FlexAura Test Gym",
       branchName: "Main Branch",
       memberName: "Alex",
     },
@@ -55,10 +55,10 @@ test("Email queue processes broadcast and transactional emails via EmailService"
     memberId: "mem-1",
     recipient: "alex@example.com",
     payload: {
-      title: "Welcome to Flezora",
-      subject: "Welcome to Flezora!",
+      title: "Welcome to FlexAura",
+      subject: "Welcome to FlexAura!",
       memberName: "Alex",
-      gymName: "Flezora Test Gym",
+      gymName: "FlexAura Test Gym",
       body: "Your membership is active.",
     },
   });

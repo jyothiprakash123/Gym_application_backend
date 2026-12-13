@@ -41,6 +41,7 @@ const authenticate = async (req, res, next) => {
         u.gym_id,
         u.branch_id,
         u.is_active,
+        COALESCE(u.can_create_gym, false) AS can_create_gym,
         r.name AS role_name,
         g.name AS gym_name,
         g.logo_url AS gym_logo_url,
@@ -100,6 +101,7 @@ const authenticate = async (req, res, next) => {
     req.user = user;
     req.user.role = user.role_name;
     req.user.role_name = user.role_name;
+    req.user.can_create_gym = Boolean(user.can_create_gym);
 
     // Non-system-admin accounts must belong to a gym
     if (user.role_name !== "system-admin" && !user.gym_id) {

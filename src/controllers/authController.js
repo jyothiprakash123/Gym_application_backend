@@ -54,6 +54,7 @@ const login = async (req, res, next) => {
         u.branch_id,
         u.is_active,
         u.last_login,
+        COALESCE(u.can_create_gym, false) AS can_create_gym,
         r.name AS role_name,
         g.name AS gym_name,
         g.logo_url AS gym_logo_url,
@@ -226,6 +227,7 @@ const login = async (req, res, next) => {
           },
           role_name: user.role_name,
           roleName: user.role_name,
+          can_create_gym: Boolean(user.can_create_gym),
         },
 
         gym,
@@ -478,6 +480,7 @@ const me = async (req, res) => {
         },
         role_name: req.user.role_name,
         roleName: req.user.role_name,
+        can_create_gym: Boolean(req.user.can_create_gym),
       },
     },
   });

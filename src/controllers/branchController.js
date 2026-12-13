@@ -1,6 +1,44 @@
 const pool = require("../config/db");
 const { resolveBranchAccess, canUserAccessBranch } = require("../middleware/tenantMiddleware");
 const { appendCreatedAtDateFilter } = require("../utils/dateUtils");
+const { resolvePlanLimits } = require("../utils/planLimits");
+
+const checkActiveBranchLimit = async (gymId) => {
+  const planRes = await pool.query(
+    `SELECT bp.name, bp.max_gyms, bp.max_branches
+     FROM gyms g
+     LEFT JOIN billing_plans bp ON bp.id = g.billing_plan_id
+     WHERE g.id = $1
+     LIMIT 1`,
+    [gymId]
+  );
+
+  const planRow = planRes.rows[0] || { name: "Starter" };
+  const limits = resolvePlanLimits(planRow);
+
+  if (limits.maxBranches === -1) {
+    return { allowed: true, limits };
+  }
+
+  const countRes = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM branches WHERE gym_id = $1 AND is_active = true`,
+    [gymId]
+  );
+  const activeCount = countRes.rows[0]?.count || 0;
+
+  if (activeCount >= limits.maxBranches) {
+    const key = limits.planName.toLowerCase();
+    const message =
+      key === "pro"
+        ? "Your Pro plan supports up to 5 active branches. Please upgrade to Enterprise to add more branches."
+        : key === "enterprise"
+          ? `Your Enterprise plan limit of ${limits.maxBranches} active branch(es) has been reached.`
+          : `Your ${limits.planName} plan supports only ${limits.maxBranches} branch. Please upgrade your plan to add more branches.`;
+    return { allowed: false, message, limits };
+  }
+
+  return { allowed: true, limits };
+};
 
 // ======================================================
 // CREATE BRANCH
@@ -72,6 +110,15 @@ const createBranch = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: "Gym is inactive",
+      });
+    }
+
+    const branchLimitCheck = await checkActiveBranchLimit(effectiveGymId);
+    if (!branchLimitCheck.allowed) {
+      return res.status(403).json({
+        success: false,
+        code: "PLAN_BRANCH_LIMIT_REACHED",
+        message: branchLimitCheck.message,
       });
     }
 
@@ -424,7 +471,7 @@ const updateBranch = async (req, res, next) => {
 
     const branchResult = await pool.query(
       `
-      SELECT id, gym_id, manager_id
+      SELECT id, gym_id, manager_id, is_active
       FROM branches
       WHERE id = $1
       LIMIT 1
@@ -526,6 +573,17 @@ const updateBranch = async (req, res, next) => {
         return res.status(400).json({
           success: false,
           message: "Manager account is inactive",
+        });
+      }
+    }
+
+    if (isActive === true && branch.is_active === false) {
+      const branchLimitCheck = await checkActiveBranchLimit(branch.gym_id);
+      if (!branchLimitCheck.allowed) {
+        return res.status(403).json({
+          success: false,
+          code: "PLAN_BRANCH_LIMIT_REACHED",
+          message: branchLimitCheck.message,
         });
       }
     }

@@ -1,4 +1,5 @@
 const pool = require("../config/db");
+const { resolvePlanLimits } = require("../utils/planLimits");
 
 // ======================================================
 // CREATE GYM
@@ -29,14 +30,64 @@ const createGym = async (req, res, next) => {
     }
 
     // --------------------------------------------------
-    // 2. Only super-admin
+    // 2. Only System Admin or permitted Super Admin
     // --------------------------------------------------
 
-    if (req.user.role_name !== "system-admin" && req.user.role_name !== "super-admin") {
+    const isSystemAdmin = req.user.role_name === "system-admin";
+    const isSuperAdmin = req.user.role_name === "super-admin";
+
+    if (!isSystemAdmin && !isSuperAdmin) {
       return res.status(403).json({
         success: false,
-        message: "Only super-admin can create gyms",
+        message: "Only System Admin or permitted Super Admin can create gyms",
       });
+    }
+
+    if (isSuperAdmin && !req.user.can_create_gym) {
+      return res.status(403).json({
+        success: false,
+        code: "GYM_CREATION_NOT_PERMITTED",
+        message: "You do not have permission to create gyms. Contact System Admin to grant Gym Creation permission.",
+      });
+    }
+
+    let resolvedBillingPlanId = billingPlanId || null;
+
+    if (isSuperAdmin) {
+      // Check subscription-based gym limit for the Super Admin's subscribed plan
+      const planRes = await pool.query(
+        `SELECT bp.id, bp.name, bp.max_gyms, bp.max_branches
+         FROM gyms g
+         LEFT JOIN billing_plans bp ON bp.id = g.billing_plan_id
+         WHERE g.id = $1
+         LIMIT 1`,
+        [req.user.gym_id]
+      );
+      const planRow = planRes.rows[0] || { name: req.user.billing_plan_name || "Starter" };
+      if (!resolvedBillingPlanId && planRow.id) {
+        resolvedBillingPlanId = planRow.id;
+      }
+
+      const limits = resolvePlanLimits(planRow);
+      if (limits.maxGyms !== -1) {
+        const gymCountRes = await pool.query(
+          `SELECT COUNT(*)::int AS count
+           FROM gyms
+           WHERE (owner_id = $1 OR id = $2) AND is_active = true`,
+          [req.user.id, req.user.gym_id]
+        );
+        const currentGymCount = gymCountRes.rows[0]?.count || 0;
+        if (currentGymCount >= limits.maxGyms) {
+          return res.status(403).json({
+            success: false,
+            code: "PLAN_GYM_LIMIT_REACHED",
+            message:
+              limits.planName.toLowerCase() === "enterprise"
+                ? `Your Enterprise plan limit of ${limits.maxGyms} gym(s) has been reached.`
+                : `Your ${limits.planName} plan supports only ${limits.maxGyms} gym. Please upgrade to Enterprise to create more gyms.`,
+          });
+        }
+      }
     }
 
     // --------------------------------------------------
@@ -86,7 +137,7 @@ const createGym = async (req, res, next) => {
         city || null,
         state || null,
         country || null,
-        billingPlanId || null,
+        resolvedBillingPlanId,
         req.user.id,
       ]
     );
@@ -582,7 +633,7 @@ const hardDeleteGym = async (req, res, next) => {
 const getBillingPlans = async (req, res, next) => {
   try {
     const result = await pool.query(
-      `SELECT id, name, price_monthly, max_branches, max_members FROM billing_plans ORDER BY created_at ASC`
+      `SELECT id, name, price_monthly, max_gyms, max_branches, max_members FROM billing_plans ORDER BY created_at ASC`
     );
     return res.status(200).json({
       success: true,

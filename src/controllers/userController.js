@@ -49,6 +49,29 @@ const updateProfile = async (req, res, next) => {
     const { fullName, email, phone, password, role_id } = req.body;
 
     const cleanUUID = (val) => (val && typeof val === "string" && val.trim() !== "" ? val.trim() : null);
+    const cleanedRoleId = cleanUUID(role_id);
+
+    if (cleanedRoleId) {
+      const roleCheck = await pool.query(
+        `SELECT id, name FROM roles WHERE id = $1::uuid LIMIT 1`,
+        [cleanedRoleId]
+      );
+      if (roleCheck.rows.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Selected role does not exist",
+        });
+      }
+      if (
+        roleCheck.rows[0].name?.toLowerCase() === "system-admin" &&
+        req.user.role_name?.toLowerCase() !== "system-admin"
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: "Assigning the System Admin role is not allowed",
+        });
+      }
+    }
 
     let updateQuery = `
       UPDATE users
@@ -63,7 +86,7 @@ const updateProfile = async (req, res, next) => {
       fullName?.trim() || null,
       email?.trim().toLowerCase() || null,
       phone?.trim() || null,
-      cleanUUID(role_id),
+      cleanedRoleId,
     ];
 
     if (password && password.trim() !== "") {
@@ -130,7 +153,7 @@ const updateProfile = async (req, res, next) => {
 const getAllUsers = async (req, res, next) => {
   try {
     const roleName = req.user.role_name;
-    let query = `SELECT u.id, u.email, u.full_name, u.phone, u.is_active, u.created_at, u.role_id, u.gym_id, u.branch_id, 
+    let query = `SELECT u.id, u.email, u.full_name, u.phone, u.is_active, COALESCE(u.can_create_gym, false) AS can_create_gym, u.created_at, u.role_id, u.gym_id, u.branch_id, 
        r.name as role_name, r.description as role_description,
        g.name as gym_name, b.name as branch_name
        FROM users u 
@@ -175,7 +198,7 @@ const getAllUsers = async (req, res, next) => {
 
 const createUser = async (req, res, next) => {
   try {
-    const { fullName, email, phone, role_id, password, gym_id, branch_id } = req.body;
+    const { fullName, email, phone, role_id, password, gym_id, branch_id, can_create_gym } = req.body;
 
     if (!fullName || !email || !role_id || !password) {
       return res.status(400).json({
@@ -183,6 +206,48 @@ const createUser = async (req, res, next) => {
         message: "Full name, email, role, and password are required",
       });
     }
+
+    const cleanUUID = (val) => (val && typeof val === "string" && val.trim() !== "" ? val.trim() : null);
+    const cleanedRoleId = cleanUUID(role_id);
+
+    if (!cleanedRoleId) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid role is required",
+      });
+    }
+
+    const roleResult = await pool.query(
+      `SELECT id, name FROM roles WHERE id = $1::uuid LIMIT 1`,
+      [cleanedRoleId]
+    );
+
+    if (roleResult.rows.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Selected role does not exist",
+      });
+    }
+
+    const targetRoleName = roleResult.rows[0].name?.toLowerCase();
+    if (targetRoleName === "system-admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Creating a user with the System Admin role is not allowed",
+      });
+    }
+
+    if (can_create_gym !== undefined && req.user.role_name?.toLowerCase() !== "system-admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Only System Admin can grant Gym Creation permission",
+      });
+    }
+
+    const canCreateGymFlag =
+      req.user.role_name?.toLowerCase() === "system-admin" && targetRoleName === "super-admin"
+        ? Boolean(can_create_gym)
+        : false;
 
     const existingUser = await pool.query(
       `SELECT id FROM users WHERE email = $1 LIMIT 1`,
@@ -198,8 +263,6 @@ const createUser = async (req, res, next) => {
 
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
-
-    const cleanUUID = (val) => (val && typeof val === "string" && val.trim() !== "" ? val.trim() : null);
 
     // Set appropriate gym_id and branch_id based on creator's role
     let finalGymId = cleanUUID(gym_id);
@@ -222,10 +285,11 @@ const createUser = async (req, res, next) => {
         role_id,
         gym_id,
         branch_id,
+        can_create_gym,
         is_active
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, true)
-      RETURNING id, email, full_name, phone, role_id, gym_id, branch_id, is_active, created_at
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true)
+      RETURNING id, email, full_name, phone, role_id, gym_id, branch_id, can_create_gym, is_active, created_at
       `,
       [
         email.trim().toLowerCase(),
@@ -234,7 +298,8 @@ const createUser = async (req, res, next) => {
         phone?.trim() || null,
         cleanUUID(role_id),
         finalGymId,
-        finalBranchId
+        finalBranchId,
+        canCreateGymFlag
       ]
     );
 
@@ -257,9 +322,37 @@ const createUser = async (req, res, next) => {
 const updateUser = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { fullName, email, phone, role_id, password, is_active, gym_id, branch_id } = req.body;
+    const { fullName, email, phone, role_id, password, is_active, gym_id, branch_id, can_create_gym } = req.body;
 
     const cleanUUID = (val) => (val && typeof val === "string" && val.trim() !== "" ? val.trim() : null);
+
+    const targetUserRes = await pool.query(
+      `SELECT u.id, u.role_id, r.name AS role_name
+       FROM users u
+       LEFT JOIN roles r ON u.role_id = r.id
+       WHERE u.id = $1::uuid
+       LIMIT 1`,
+      [id]
+    );
+
+    if (targetUserRes.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    const targetUser = targetUserRes.rows[0];
+
+    if (
+      targetUser.role_name?.toLowerCase() === "system-admin" &&
+      req.user.role_name?.toLowerCase() !== "system-admin"
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not allowed to modify a System Admin user",
+      });
+    }
 
     // Determine gym_id and branch_id to update based on role
     let finalGymId = gym_id !== undefined ? cleanUUID(gym_id) : undefined;
@@ -291,12 +384,50 @@ const updateUser = async (req, res, next) => {
       queryParams.push(phone?.trim() || null);
     }
 
+    if (can_create_gym !== undefined && req.user.role_name?.toLowerCase() !== "system-admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Only System Admin can grant or revoke Gym Creation permission",
+      });
+    }
+
+    let resolvedNewRoleName = targetUser.role_name?.toLowerCase();
     if (role_id !== undefined) {
       const cleanedRole = cleanUUID(role_id);
       if (cleanedRole) {
+        const newRoleRes = await pool.query(
+          `SELECT id, name FROM roles WHERE id = $1::uuid LIMIT 1`,
+          [cleanedRole]
+        );
+        if (newRoleRes.rows.length === 0) {
+          return res.status(400).json({
+            success: false,
+            message: "Selected role does not exist",
+          });
+        }
+        const newRoleName = newRoleRes.rows[0].name?.toLowerCase();
+        if (
+          newRoleName === "system-admin" &&
+          (req.user.role_name?.toLowerCase() !== "system-admin" ||
+            targetUser.role_name?.toLowerCase() !== "system-admin")
+        ) {
+          return res.status(403).json({
+            success: false,
+            message: "Assigning the System Admin role is not allowed",
+          });
+        }
+        resolvedNewRoleName = newRoleName;
         updates.push(`role_id = $${paramIndex++}::uuid`);
         queryParams.push(cleanedRole);
       }
+    }
+
+    if (can_create_gym !== undefined) {
+      const effectiveCanCreateGym = resolvedNewRoleName === "super-admin" ? Boolean(can_create_gym) : false;
+      updates.push(`can_create_gym = $${paramIndex++}::boolean`);
+      queryParams.push(effectiveCanCreateGym);
+    } else if (resolvedNewRoleName !== "super-admin") {
+      updates.push(`can_create_gym = false`);
     }
 
     if (is_active !== undefined) {
