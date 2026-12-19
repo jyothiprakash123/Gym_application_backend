@@ -1,5 +1,6 @@
 const jwt = require("jsonwebtoken");
 const pool = require("../config/db");
+const { getAccessCookieName } = require("../config/cookieConfig");
 
 // ======================================================
 // AUTHENTICATION MIDDLEWARE
@@ -8,7 +9,9 @@ const pool = require("../config/db");
 const authenticate = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
-    const accessToken = req.cookies?.accessToken || (authHeader?.startsWith("Bearer ") ? authHeader.split(" ")[1] : null);
+    const accessToken =
+      req.cookies?.[getAccessCookieName()] ||
+      (authHeader?.startsWith("Bearer ") ? authHeader.split(" ")[1] : null);
 
     if (!accessToken) {
       return res.status(401).json({

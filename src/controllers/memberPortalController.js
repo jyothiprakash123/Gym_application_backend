@@ -1,9 +1,10 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const pool = require("../config/db");
-const { getBaseCookieOptions } = require("../config/cookieConfig");
-
-const MEMBER_COOKIE_NAME = "member_access_token";
+const {
+  getBaseCookieOptions,
+  getMemberCookieName,
+} = require("../config/cookieConfig");
 
 const issueMemberSession = (res, member) => {
   const token = jwt.sign(
@@ -17,7 +18,7 @@ const issueMemberSession = (res, member) => {
     { expiresIn: "7d" }
   );
 
-  res.cookie(MEMBER_COOKIE_NAME, token, {
+  res.cookie(getMemberCookieName(), token, {
     ...getBaseCookieOptions(),
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
@@ -201,7 +202,7 @@ const loginMemberPortal = async (req, res, next) => {
 };
 
 const logoutMemberPortal = async (req, res) => {
-  res.clearCookie(MEMBER_COOKIE_NAME, getBaseCookieOptions());
+  res.clearCookie(getMemberCookieName(), getBaseCookieOptions());
   return res.status(200).json({
     success: true,
     message: "Signed out successfully",

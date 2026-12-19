@@ -12,6 +12,8 @@ const {
   getRefreshCookieOptions,
   getAccessCookieOptions,
   getClearCookieOptions,
+  getAccessCookieName,
+  getRefreshCookieName,
 } = require("../config/cookieConfig");
 
 // ======================================================
@@ -187,13 +189,13 @@ const login = async (req, res, next) => {
     // ----------------------------------------------
 
     res.cookie(
-      "refreshToken",
+      getRefreshCookieName(),
       refreshToken,
       getRefreshCookieOptions()
     );
 
     res.cookie(
-      "accessToken",
+      getAccessCookieName(),
       accessToken,
       getAccessCookieOptions()
     );
@@ -246,7 +248,7 @@ const login = async (req, res, next) => {
 const refreshToken = async (req, res, next) => {
   try {
     const token =
-      req.cookies.refreshToken;
+      req.cookies?.[getRefreshCookieName()];
 
     if (!token) {
       return res.status(401).json({
@@ -367,13 +369,13 @@ const refreshToken = async (req, res, next) => {
     // ----------------------------------------------
 
     res.cookie(
-      "refreshToken",
+      getRefreshCookieName(),
       newRefreshToken,
       getRefreshCookieOptions()
     );
 
     res.cookie(
-      "accessToken",
+      getAccessCookieName(),
       newAccessToken,
       getAccessCookieOptions()
     );
@@ -410,7 +412,7 @@ const refreshToken = async (req, res, next) => {
 const logout = async (req, res, next) => {
   try {
     const token =
-      req.cookies.refreshToken;
+      req.cookies?.[getRefreshCookieName()];
 
     // ----------------------------------------------
     // Remove refresh token from database
@@ -434,12 +436,12 @@ const logout = async (req, res, next) => {
     // ----------------------------------------------
 
     res.clearCookie(
-      "refreshToken",
+      getRefreshCookieName(),
       getClearCookieOptions()
     );
 
     res.clearCookie(
-      "accessToken",
+      getAccessCookieName(),
       getClearCookieOptions()
     );
 
