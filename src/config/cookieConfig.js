@@ -105,9 +105,32 @@ const getClearCookieOptions = () => {
   };
 };
 
+/**
+ * Optional cookie name prefix for isolating environments that share a parent
+ * domain (e.g. COOKIE_PREFIX=dev_ produces dev_accessToken, dev_refreshToken,
+ * dev_member_access_token). Empty in production so default names stay unchanged.
+ */
+const getCookiePrefix = () => {
+  const raw = (process.env.COOKIE_PREFIX || "").trim();
+  if (raw && !/^[a-zA-Z0-9_-]+$/.test(raw)) {
+    throw new Error(
+      `[CookieConfig] Invalid COOKIE_PREFIX "${raw}". Use only letters, numbers, "_" or "-".`
+    );
+  }
+  return raw;
+};
+
+const getAccessCookieName = () => `${getCookiePrefix()}accessToken`;
+const getRefreshCookieName = () => `${getCookiePrefix()}refreshToken`;
+const getMemberCookieName = () => `${getCookiePrefix()}member_access_token`;
+
 module.exports = {
   getBaseCookieOptions,
   getRefreshCookieOptions,
   getAccessCookieOptions,
   getClearCookieOptions,
+  getCookiePrefix,
+  getAccessCookieName,
+  getRefreshCookieName,
+  getMemberCookieName,
 };

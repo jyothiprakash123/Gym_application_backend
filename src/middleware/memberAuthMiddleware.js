@@ -1,14 +1,15 @@
 const jwt = require("jsonwebtoken");
 const pool = require("../config/db");
+const { getMemberCookieName } = require("../config/cookieConfig");
 
 /**
  * Authenticates gym members accessing the dedicated Member Portal.
- * Uses an isolated `member_access_token` cookie (type === "member_portal")
- * so staff/admin tokens and member tokens cannot be mixed.
+ * Uses an isolated `member_access_token` cookie (optionally prefixed via COOKIE_PREFIX)
+ * with `type === "member_portal"` so staff/admin tokens and member tokens cannot be mixed.
  */
 const authenticateMember = async (req, res, next) => {
   try {
-    let token = req.cookies?.member_access_token;
+    let token = req.cookies?.[getMemberCookieName()];
 
     if (!token && req.headers.authorization?.startsWith("Bearer ")) {
       token = req.headers.authorization.split(" ")[1];
