@@ -86,9 +86,18 @@ const initSettingsTables = async () => {
       ON gym_role_permissions (COALESCE(gym_id, '00000000-0000-0000-0000-000000000000'), role_id, permission_key);
     `);
 
-    // 2b. Ensure can_create_gym on users and max_gyms on billing_plans
+    // 2b. Ensure can_create_gym on users, max_gyms on billing_plans, and suspension columns on gyms
     await pool.query(`
       ALTER TABLE users ADD COLUMN IF NOT EXISTS can_create_gym BOOLEAN NOT NULL DEFAULT FALSE;
+    `);
+    await pool.query(`
+      ALTER TABLE gyms ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN NOT NULL DEFAULT FALSE;
+    `);
+    await pool.query(`
+      ALTER TABLE gyms ADD COLUMN IF NOT EXISTS suspended_reason TEXT;
+    `);
+    await pool.query(`
+      ALTER TABLE gyms ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMP WITH TIME ZONE;
     `);
     await pool.query(`
       ALTER TABLE billing_plans ADD COLUMN IF NOT EXISTS max_gyms INTEGER NOT NULL DEFAULT 1;

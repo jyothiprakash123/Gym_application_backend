@@ -125,6 +125,7 @@ const createGym = async (req, res, next) => {
         billing_plan_id,
         created_by,
         is_active,
+        COALESCE(is_suspended, false) AS is_suspended,
         created_at,
         updated_at
       `,
@@ -196,7 +197,7 @@ const getGyms = async (req, res, next) => {
     const sort_dir = req.query.sort_dir === "asc" ? "ASC" : "DESC";
 
     // Validate sort field
-    const allowedSortFields = ["name", "email", "phone", "city", "is_active", "created_at"];
+    const allowedSortFields = ["name", "email", "phone", "city", "is_active", "is_suspended", "created_at"];
     const sortField = allowedSortFields.includes(sort_by) ? sort_by : "created_at";
 
     const gymId = req.query.gymId;
@@ -223,9 +224,11 @@ const getGyms = async (req, res, next) => {
     }
 
     if (status === "active") {
-      conditions.push(`is_active = true`);
+      conditions.push(`is_active = true AND COALESCE(is_suspended, false) = false`);
     } else if (status === "inactive") {
       conditions.push(`is_active = false`);
+    } else if (status === "suspended") {
+      conditions.push(`COALESCE(is_suspended, false) = true`);
     }
 
     if (isValidDateStr(startDate) && isValidDateStr(endDate)) {
@@ -262,8 +265,9 @@ const getGyms = async (req, res, next) => {
     const statsQuery = `
       SELECT
         COUNT(*)::int AS total_items,
-        COUNT(CASE WHEN is_active = true THEN 1 END)::int AS active_items,
-        COUNT(CASE WHEN is_active = false THEN 1 END)::int AS inactive_items
+        COUNT(CASE WHEN is_active = true AND COALESCE(is_suspended, false) = false THEN 1 END)::int AS active_items,
+        COUNT(CASE WHEN is_active = false THEN 1 END)::int AS inactive_items,
+        COUNT(CASE WHEN COALESCE(is_suspended, false) = true THEN 1 END)::int AS suspended_items
       ${baseQuery}
     `;
     
@@ -282,6 +286,9 @@ const getGyms = async (req, res, next) => {
         (SELECT name FROM billing_plans WHERE id = gyms.billing_plan_id) AS billing_plan_name,
         (SELECT full_name FROM users WHERE id = COALESCE(gyms.created_by, gyms.owner_id)) AS created_by_name,
         is_active,
+        COALESCE(is_suspended, false) AS is_suspended,
+        suspended_reason,
+        suspended_at,
         created_at,
         updated_at
       ${baseQuery}
@@ -295,6 +302,7 @@ const getGyms = async (req, res, next) => {
     const total = parseInt(statsResult.rows[0]?.total_items, 10) || 0;
     const activeGyms = parseInt(statsResult.rows[0]?.active_items, 10) || 0;
     const inactiveGyms = parseInt(statsResult.rows[0]?.inactive_items, 10) || 0;
+    const suspendedGyms = parseInt(statsResult.rows[0]?.suspended_items, 10) || 0;
 
     const result = await pool.query(dataQuery, queryParams);
 
@@ -306,6 +314,7 @@ const getGyms = async (req, res, next) => {
           totalGyms: total,
           activeGyms,
           inactiveGyms,
+          suspendedGyms,
         },
         pagination: {
           totalItems: total,
@@ -344,6 +353,9 @@ const getGymById = async (req, res, next) => {
         country,
         billing_plan_id,
         is_active,
+        COALESCE(is_suspended, false) AS is_suspended,
+        suspended_reason,
+        suspended_at,
         created_at,
         updated_at
       FROM gyms
@@ -389,7 +401,20 @@ const updateGym = async (req, res, next) => {
       country,
       billingPlanId,
       isActive,
+      isSuspended,
+      suspendedReason,
     } = req.body;
+
+    // Only system-admin can change suspension state
+    const canModifySuspension = req.user.role_name === "system-admin";
+    const nextIsSuspended =
+      canModifySuspension && typeof isSuspended === "boolean" ? isSuspended : null;
+    const nextSuspendedReason =
+      nextIsSuspended === true
+        ? (typeof suspendedReason === "string" ? suspendedReason.trim() || null : null)
+        : nextIsSuspended === false
+        ? null
+        : undefined;
 
     // --------------------------------------------------
     // Check gym
@@ -429,8 +454,19 @@ const updateGym = async (req, res, next) => {
         country = COALESCE($7, country),
         billing_plan_id = COALESCE($8::uuid, billing_plan_id),
         is_active = COALESCE($9, is_active),
+        is_suspended = COALESCE($10, is_suspended),
+        suspended_reason = CASE
+          WHEN $10 = true THEN COALESCE($11, suspended_reason)
+          WHEN $10 = false THEN NULL
+          ELSE suspended_reason
+        END,
+        suspended_at = CASE
+          WHEN $10 = true AND COALESCE(is_suspended, false) = false THEN NOW()
+          WHEN $10 = false THEN NULL
+          ELSE suspended_at
+        END,
         updated_at = NOW()
-      WHERE id = $10
+      WHERE id = $12
       RETURNING
         id,
         owner_id,
@@ -443,6 +479,9 @@ const updateGym = async (req, res, next) => {
         country,
         billing_plan_id,
         is_active,
+        COALESCE(is_suspended, false) AS is_suspended,
+        suspended_reason,
+        suspended_at,
         created_at,
         updated_at
       `,
@@ -456,9 +495,18 @@ const updateGym = async (req, res, next) => {
         country,
         billingPlanId,
         isActive,
+        nextIsSuspended,
+        nextSuspendedReason === undefined ? null : nextSuspendedReason,
         id,
       ]
     );
+
+    if (nextIsSuspended === true) {
+      await pool.query(
+        `UPDATE users SET refresh_token = NULL, updated_at = NOW() WHERE gym_id = $1`,
+        [id]
+      );
+    }
 
     return res.status(200).json({
       success: true,
@@ -646,11 +694,85 @@ const getBillingPlans = async (req, res, next) => {
   }
 };
 
+// ======================================================
+// SUSPEND / UNSUSPEND GYM (System Admin Only)
+// ======================================================
+
+const toggleGymSuspension = async (req, res, next) => {
+  try {
+    if (req.user.role_name !== "system-admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Only System Admin can suspend or restore gym access",
+      });
+    }
+
+    const { id } = req.params;
+    const { isSuspended, reason } = req.body || {};
+
+    const existing = await pool.query(
+      `SELECT id, name, COALESCE(is_suspended, false) AS is_suspended FROM gyms WHERE id = $1 LIMIT 1`,
+      [id]
+    );
+    if (existing.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Gym not found",
+      });
+    }
+
+    const nextSuspended =
+      typeof isSuspended === "boolean" ? isSuspended : !existing.rows[0].is_suspended;
+    const cleanReason =
+      nextSuspended && typeof reason === "string" && reason.trim() ? reason.trim() : null;
+
+    const result = await pool.query(
+      `
+      UPDATE gyms
+      SET
+        is_suspended = $1,
+        suspended_reason = CASE WHEN $1 = true THEN $2 ELSE NULL END,
+        suspended_at = CASE WHEN $1 = true THEN NOW() ELSE NULL END,
+        updated_at = NOW()
+      WHERE id = $3
+      RETURNING
+        id,
+        name,
+        is_active,
+        COALESCE(is_suspended, false) AS is_suspended,
+        suspended_reason,
+        suspended_at
+      `,
+      [nextSuspended, cleanReason, id]
+    );
+
+    if (nextSuspended) {
+      await pool.query(
+        `UPDATE users SET refresh_token = NULL, updated_at = NOW() WHERE gym_id = $1`,
+        [id]
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: nextSuspended
+        ? "Gym access suspended successfully"
+        : "Gym access restored successfully",
+      data: {
+        gym: result.rows[0],
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   createGym,
   getGyms,
   getGymById,
   updateGym,
+  toggleGymSuspension,
   deleteGym,
   hardDeleteGym,
   getBillingPlans,

@@ -54,7 +54,10 @@ const authenticateMember = async (req, res, next) => {
         g.name AS gym_name,
         g.logo_url AS gym_logo_url,
         g.email AS gym_email,
-        g.phone AS gym_phone
+        g.phone AS gym_phone,
+        g.is_active AS gym_is_active,
+        COALESCE(g.is_suspended, false) AS gym_is_suspended,
+        g.suspended_reason AS gym_suspended_reason
       FROM members m
       JOIN branches b ON b.id = m.branch_id
       JOIN gyms g ON g.id = b.gym_id
@@ -76,6 +79,22 @@ const authenticateMember = async (req, res, next) => {
       return res.status(403).json({
         success: false,
         message: "Member account is inactive. Please contact your gym front desk.",
+      });
+    }
+
+    if (member.gym_is_suspended) {
+      return res.status(403).json({
+        success: false,
+        code: "GYM_SUSPENDED",
+        message: "Your gym account has been suspended. Access is temporarily unavailable.",
+      });
+    }
+
+    if (member.gym_is_active === false) {
+      return res.status(403).json({
+        success: false,
+        code: "GYM_INACTIVE",
+        message: "Your gym account is currently inactive.",
       });
     }
 

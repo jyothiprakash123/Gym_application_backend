@@ -5,6 +5,7 @@ const {
   getGyms,
   getGymById,
   updateGym,
+  toggleGymSuspension,
   deleteGym,
   hardDeleteGym,
   getBillingPlans,
@@ -68,6 +69,17 @@ router.put(
   authenticate,
   authorizeRoles("system-admin", "super-admin"),
   updateGym
+);
+
+// ======================================================
+// SUSPEND / UNSUSPEND GYM (System Admin Only)
+// ======================================================
+
+router.patch(
+  "/:id/suspend",
+  authenticate,
+  authorizeRoles("system-admin"),
+  toggleGymSuspension
 );
 
 // ======================================================
