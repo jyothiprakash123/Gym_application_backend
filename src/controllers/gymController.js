@@ -12,9 +12,11 @@ const createGym = async (req, res, next) => {
       logoUrl,
       email,
       phone,
+      address,
       city,
       state,
       country,
+      pincode,
       billingPlanId,
     } = req.body;
 
@@ -26,6 +28,20 @@ const createGym = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: "Gym name is required",
+      });
+    }
+
+    if (!email || !String(email).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Gym email is required",
+      });
+    }
+
+    if (!phone || !String(phone).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Gym phone number is required",
       });
     }
 
@@ -102,15 +118,17 @@ const createGym = async (req, res, next) => {
         logo_url,
         email,
         phone,
+        address,
         city,
         state,
         country,
+        pincode,
         billing_plan_id,
         created_by
       )
       VALUES (
         $1, $2, $3, $4,
-        $5, $6, $7, $8, $9, $10
+        $5, $6, $7, $8, $9, $10, $11, $12
       )
       RETURNING
         id,
@@ -119,9 +137,11 @@ const createGym = async (req, res, next) => {
         logo_url,
         email,
         phone,
+        address,
         city,
         state,
         country,
+        pincode,
         billing_plan_id,
         created_by,
         is_active,
@@ -135,9 +155,11 @@ const createGym = async (req, res, next) => {
         logoUrl || null,
         email ? email.trim().toLowerCase() : null,
         phone || null,
+        address ? address.trim() : null,
         city || null,
         state || null,
         country || null,
+        pincode ? String(pincode).trim() : null,
         resolvedBillingPlanId,
         req.user.id,
       ]
@@ -279,9 +301,11 @@ const getGyms = async (req, res, next) => {
         logo_url,
         email,
         phone,
+        address,
         city,
         state,
         country,
+        pincode,
         billing_plan_id,
         (SELECT name FROM billing_plans WHERE id = gyms.billing_plan_id) AS billing_plan_name,
         (SELECT full_name FROM users WHERE id = COALESCE(gyms.created_by, gyms.owner_id)) AS created_by_name,
@@ -348,9 +372,11 @@ const getGymById = async (req, res, next) => {
         logo_url,
         email,
         phone,
+        address,
         city,
         state,
         country,
+        pincode,
         billing_plan_id,
         is_active,
         COALESCE(is_suspended, false) AS is_suspended,
@@ -396,14 +422,30 @@ const updateGym = async (req, res, next) => {
       logoUrl,
       email,
       phone,
+      address,
       city,
       state,
       country,
+      pincode,
       billingPlanId,
       isActive,
       isSuspended,
       suspendedReason,
     } = req.body;
+
+    if (email !== undefined && !String(email || "").trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Gym email is required",
+      });
+    }
+
+    if (phone !== undefined && !String(phone || "").trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Gym phone number is required",
+      });
+    }
 
     // Only system-admin can change suspension state
     const canModifySuspension = req.user.role_name === "system-admin";
@@ -446,7 +488,7 @@ const updateGym = async (req, res, next) => {
       UPDATE gyms
       SET
         name = COALESCE($1, name),
-        logo_url = COALESCE($2, logo_url),
+        logo_url = CASE WHEN $2 = '' THEN NULL ELSE COALESCE($2, logo_url) END,
         email = COALESCE($3, email),
         phone = COALESCE($4, phone),
         city = COALESCE($5, city),
@@ -465,7 +507,9 @@ const updateGym = async (req, res, next) => {
           WHEN $10 = false THEN NULL
           ELSE suspended_at
         END,
-        updated_at = NOW()
+        updated_at = NOW(),
+        address = CASE WHEN $13 = '' THEN NULL ELSE COALESCE($13, address) END,
+        pincode = CASE WHEN $14 = '' THEN NULL ELSE COALESCE($14, pincode) END
       WHERE id = $12
       RETURNING
         id,
@@ -474,9 +518,11 @@ const updateGym = async (req, res, next) => {
         logo_url,
         email,
         phone,
+        address,
         city,
         state,
         country,
+        pincode,
         billing_plan_id,
         is_active,
         COALESCE(is_suspended, false) AS is_suspended,
@@ -498,6 +544,8 @@ const updateGym = async (req, res, next) => {
         nextIsSuspended,
         nextSuspendedReason === undefined ? null : nextSuspendedReason,
         id,
+        typeof address === "string" ? address.trim() : null,
+        typeof pincode === "string" ? pincode.trim() : null,
       ]
     );
 
