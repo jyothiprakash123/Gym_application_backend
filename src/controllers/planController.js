@@ -2,12 +2,13 @@ const pool = require("../config/db");
 const { resolveBranchAccess } = require("../middleware/tenantMiddleware");
 const { validateMoney } = require("../utils/financeUtils");
 const { appendCreatedAtDateFilter } = require("../utils/dateUtils");
+const { getAllowedRoles } = require("../config/rbacConfig");
 
 // ======================================================
 // ROLE PERMISSION CONSTANTS FOR MEMBERSHIP PLANS
 // ======================================================
-const ALLOWED_READ_ROLES = ["system-admin", "super-admin", "admin", "front-desk"];
-const ALLOWED_MUTATE_ROLES = ["system-admin", "super-admin", "admin"];
+const ALLOWED_READ_ROLES = getAllowedRoles("plans", "view");
+const ALLOWED_MUTATE_ROLES = getAllowedRoles("plans", "create");
 
 // ======================================================
 // CREATE MEMBERSHIP PLAN

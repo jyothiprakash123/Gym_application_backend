@@ -3,6 +3,7 @@ const { resolveBranchAccess } = require("../middleware/tenantMiddleware");
 const notificationService = require("../services/notificationService");
 const { sanitizePhone, isValidPhone } = require("../utils/phoneValidation");
 const { buildCreatedAtWhereFragment } = require("../utils/dateUtils");
+const { generateNextInvoiceNumber } = require("../utils/invoiceUtils");
 const {
   expireOverdueMemberships,
   resumeExpiredFreezes,
@@ -1751,7 +1752,7 @@ const updateMember = async (req, res, next) => {
           updatedMember.user_id,
         ]
       );
-    } else if (originalEmail) {
+    } else if (originalEmail && memberResult.rows[0].gym_id) {
       await pool.query(
         `
         UPDATE users
@@ -1761,7 +1762,9 @@ const updateMember = async (req, res, next) => {
           phone = COALESCE($3::text, phone),
           is_active = COALESCE($4::boolean, is_active),
           updated_at = NOW()
-        WHERE email = $5::text
+        WHERE LOWER(email) = LOWER($5::text)
+          AND gym_id = $6::uuid
+          AND role_id IN (SELECT id FROM roles WHERE LOWER(name) = 'member')
         `,
         [
           email?.trim().toLowerCase() || null,
@@ -1769,6 +1772,7 @@ const updateMember = async (req, res, next) => {
           phone?.trim() || null,
           isActive ?? null,
           originalEmail,
+          memberResult.rows[0].gym_id,
         ]
       );
     }
@@ -2178,6 +2182,7 @@ const holdMemberFees = async (req, res, next) => {
     );
 
     let paymentRecord = null;
+    let invoiceRecord = null;
     if (feeToCharge > 0) {
       const payRes = await client.query(
         `
@@ -2210,9 +2215,55 @@ const holdMemberFees = async (req, res, next) => {
         ]
       );
       paymentRecord = payRes.rows[0];
+
+      const { invoiceNumber } = await generateNextInvoiceNumber(client, memberBranch.gym_id);
+      const invRes = await client.query(
+        `
+        INSERT INTO invoices (
+          invoice_number,
+          payment_id,
+          gym_id,
+          branch_id,
+          member_id,
+          plan_name,
+          amount,
+          subtotal,
+          total,
+          taxable_amount,
+          gst_rate,
+          gst_type,
+          cgst_amount,
+          sgst_amount,
+          igst_amount,
+          total_tax,
+          gstin,
+          payment_mode,
+          status,
+          issued_date,
+          issued_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, 'intra', 0, 0, 0, 0, NULL, $11, 'paid', CURRENT_DATE, NOW())
+        RETURNING *
+        `,
+        [
+          invoiceNumber,
+          paymentRecord.id,
+          memberBranch.gym_id,
+          memberBranch.branch_id,
+          memberId,
+          "Membership Freeze Fee",
+          feeToCharge,
+          feeToCharge,
+          feeToCharge,
+          feeToCharge,
+          paymentMode || "Cash",
+        ]
+      );
+      invoiceRecord = invRes.rows[0];
     }
 
     try {
+      await client.query("SAVEPOINT audit_log_sp");
       await client.query(
         `
         INSERT INTO audit_logs (user_id, action, table_name, record_id, old_values, new_values)
@@ -2234,8 +2285,9 @@ const holdMemberFees = async (req, res, next) => {
           }),
         ]
       );
+      await client.query("RELEASE SAVEPOINT audit_log_sp");
     } catch (auditErr) {
-      // Ignore if audit logging fails
+      await client.query("ROLLBACK TO SAVEPOINT audit_log_sp").catch(() => {});
     }
 
     await client.query("COMMIT");
@@ -2251,6 +2303,7 @@ const holdMemberFees = async (req, res, next) => {
         daysHeld: daysToHold,
         freezeFee: feeToCharge,
         payment: paymentRecord,
+        invoice: invoiceRecord,
       },
     });
   } catch (err) {
@@ -2375,6 +2428,7 @@ const resumeMemberFees = async (req, res, next) => {
     );
 
     try {
+      await client.query("SAVEPOINT audit_log_sp");
       await client.query(
         `
         INSERT INTO audit_logs (user_id, action, table_name, record_id, old_values, new_values)
@@ -2394,8 +2448,9 @@ const resumeMemberFees = async (req, res, next) => {
           }),
         ]
       );
+      await client.query("RELEASE SAVEPOINT audit_log_sp");
     } catch (auditErr) {
-      // Ignore
+      await client.query("ROLLBACK TO SAVEPOINT audit_log_sp").catch(() => {});
     }
 
     await client.query("COMMIT");

@@ -23,7 +23,7 @@ const getRoles = async (req, res, next) => {
     } else if (roleName === "admin") {
       allowedRoles = ["admin", "trainer", "front-desk", "accountant"];
     } else {
-      allowedRoles = [roleName, "trainer", "front-desk", "accountant"];
+      allowedRoles = [roleName];
     }
 
     const filteredRoles = result.rows.filter(r => allowedRoles.includes(r.name));
@@ -46,32 +46,7 @@ const getRoles = async (req, res, next) => {
 const updateProfile = async (req, res, next) => {
   try {
     const { id } = req.user;
-    const { fullName, email, phone, password, role_id } = req.body;
-
-    const cleanUUID = (val) => (val && typeof val === "string" && val.trim() !== "" ? val.trim() : null);
-    const cleanedRoleId = cleanUUID(role_id);
-
-    if (cleanedRoleId) {
-      const roleCheck = await pool.query(
-        `SELECT id, name FROM roles WHERE id = $1::uuid LIMIT 1`,
-        [cleanedRoleId]
-      );
-      if (roleCheck.rows.length === 0) {
-        return res.status(400).json({
-          success: false,
-          message: "Selected role does not exist",
-        });
-      }
-      if (
-        roleCheck.rows[0].name?.toLowerCase() === "system-admin" &&
-        req.user.role_name?.toLowerCase() !== "system-admin"
-      ) {
-        return res.status(403).json({
-          success: false,
-          message: "Assigning the System Admin role is not allowed",
-        });
-      }
-    }
+    const { fullName, email, phone, password } = req.body;
 
     let updateQuery = `
       UPDATE users
@@ -79,14 +54,12 @@ const updateProfile = async (req, res, next) => {
         full_name = COALESCE($1::text, full_name),
         email = COALESCE($2::text, email),
         phone = COALESCE($3::text, phone),
-        role_id = COALESCE($4::uuid, role_id),
         updated_at = NOW()
     `;
     let queryParams = [
       fullName?.trim() || null,
       email?.trim().toLowerCase() || null,
       phone?.trim() || null,
-      cleanedRoleId,
     ];
 
     if (password && password.trim() !== "") {
@@ -99,12 +72,12 @@ const updateProfile = async (req, res, next) => {
       }
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(password, salt);
-      updateQuery += `, password_hash = $5::text`;
+      updateQuery += `, password_hash = $4::text`;
       queryParams.push(hashedPassword);
-      updateQuery += ` WHERE id = $6::uuid RETURNING *`;
+      updateQuery += ` WHERE id = $5::uuid RETURNING *`;
       queryParams.push(id);
     } else {
-      updateQuery += ` WHERE id = $5::uuid RETURNING *`;
+      updateQuery += ` WHERE id = $4::uuid RETURNING *`;
       queryParams.push(id);
     }
 
@@ -237,6 +210,24 @@ const createUser = async (req, res, next) => {
       });
     }
 
+    if (
+      targetRoleName === "super-admin" &&
+      req.user.role_name?.toLowerCase() === "admin"
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "Admins cannot create Super Admin users",
+      });
+    }
+
+    const passCheck = validatePasswordStrength(password);
+    if (!passCheck.isValid) {
+      return res.status(400).json({
+        success: false,
+        message: passCheck.error,
+      });
+    }
+
     if (can_create_gym !== undefined && req.user.role_name?.toLowerCase() !== "system-admin") {
       return res.status(403).json({
         success: false,
@@ -327,7 +318,7 @@ const updateUser = async (req, res, next) => {
     const cleanUUID = (val) => (val && typeof val === "string" && val.trim() !== "" ? val.trim() : null);
 
     const targetUserRes = await pool.query(
-      `SELECT u.id, u.role_id, r.name AS role_name
+      `SELECT u.id, u.role_id, u.gym_id, u.branch_id, r.name AS role_name
        FROM users u
        LEFT JOIN roles r ON u.role_id = r.id
        WHERE u.id = $1::uuid
@@ -343,14 +334,40 @@ const updateUser = async (req, res, next) => {
     }
 
     const targetUser = targetUserRes.rows[0];
+    const callerRole = req.user.role_name?.toLowerCase();
+
+    if (callerRole !== "system-admin") {
+      if (targetUser.gym_id !== req.user.gym_id) {
+        return res.status(403).json({
+          success: false,
+          message: "Access denied: user belongs to a different gym",
+        });
+      }
+      if (callerRole === "admin" && targetUser.branch_id !== req.user.branch_id) {
+        return res.status(403).json({
+          success: false,
+          message: "Access denied: user belongs to a different branch",
+        });
+      }
+    }
 
     if (
       targetUser.role_name?.toLowerCase() === "system-admin" &&
-      req.user.role_name?.toLowerCase() !== "system-admin"
+      callerRole !== "system-admin"
     ) {
       return res.status(403).json({
         success: false,
         message: "You are not allowed to modify a System Admin user",
+      });
+    }
+
+    if (
+      targetUser.role_name?.toLowerCase() === "super-admin" &&
+      callerRole === "admin"
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not allowed to modify a Super Admin user",
       });
     }
 
@@ -466,7 +483,7 @@ const updateUser = async (req, res, next) => {
       UPDATE users
       SET ${updates.join(", ")}
       WHERE id = $${paramIndex}::uuid
-      RETURNING *
+      RETURNING id, full_name, email, phone, role_id, gym_id, branch_id, is_active, can_create_gym, created_at, updated_at
     `;
 
     const result = await pool.query(updateQuery, queryParams);
@@ -491,15 +508,72 @@ const updateUser = async (req, res, next) => {
 };
 
 // ======================================================
-// DELETE USER (SYSTEM ADMIN)
+// DELETE USER (TENANT & ROLE SCOPED)
 // ======================================================
 
 const deleteUser = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const callerRole = req.user.role_name?.toLowerCase();
+
+    if (id === req.user.id) {
+      return res.status(400).json({
+        success: false,
+        message: "You cannot delete your own account",
+      });
+    }
+
+    const targetRes = await pool.query(
+      `SELECT u.id, u.gym_id, u.branch_id, r.name AS role_name
+       FROM users u
+       LEFT JOIN roles r ON u.role_id = r.id
+       WHERE u.id = $1::uuid
+       LIMIT 1`,
+      [id]
+    );
+
+    if (targetRes.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    const targetUser = targetRes.rows[0];
+    const targetRole = targetUser.role_name?.toLowerCase();
+
+    if (targetRole === "system-admin") {
+      return res.status(403).json({
+        success: false,
+        message: "System Admin accounts cannot be deleted",
+      });
+    }
+
+    if (callerRole !== "system-admin") {
+      if (targetUser.gym_id !== req.user.gym_id) {
+        return res.status(403).json({
+          success: false,
+          message: "Access denied: user belongs to a different gym",
+        });
+      }
+      if (callerRole === "admin") {
+        if (targetRole === "super-admin") {
+          return res.status(403).json({
+            success: false,
+            message: "You are not allowed to delete a Super Admin user",
+          });
+        }
+        if (targetUser.branch_id !== req.user.branch_id) {
+          return res.status(403).json({
+            success: false,
+            message: "Access denied: user belongs to a different branch",
+          });
+        }
+      }
+    }
 
     const result = await pool.query(
-      `DELETE FROM users WHERE id = $1 RETURNING id`,
+      `DELETE FROM users WHERE id = $1::uuid RETURNING id`,
       [id]
     );
 

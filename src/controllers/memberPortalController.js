@@ -269,8 +269,8 @@ const getMemberOverview = async (req, res, next) => {
           mm.start_date,
           mm.end_date,
           mm.status,
-          mm.hold_start_date,
-          mm.hold_end_date,
+          mm.freeze_start AS hold_start_date,
+          mm.freeze_end AS hold_end_date,
           mm.created_at,
           mp.name AS plan_name,
           mp.duration_days,
@@ -316,15 +316,15 @@ const getMemberOverview = async (req, res, next) => {
         SELECT
           a.id,
           a.attendance_date,
-          a.check_in_time,
-          a.check_out_time,
+          a.check_in AS check_in_time,
+          a.check_out AS check_out_time,
           a.status,
-          a.method,
+          a.check_in_method AS method,
           b.name AS branch_name
         FROM attendance a
         LEFT JOIN branches b ON b.id = a.branch_id
         WHERE a.member_id = $1
-        ORDER BY a.attendance_date DESC, a.check_in_time DESC
+        ORDER BY a.attendance_date DESC, a.check_in DESC
         LIMIT 60
         `,
         [memberId]
