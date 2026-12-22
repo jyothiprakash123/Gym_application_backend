@@ -102,6 +102,32 @@ const initSettingsTables = async () => {
     await pool.query(`
       ALTER TABLE billing_plans ADD COLUMN IF NOT EXISTS max_gyms INTEGER NOT NULL DEFAULT 1;
     `);
+    // Ensure location & audit columns exist on gyms, branches, and members
+    await pool.query(`
+      ALTER TABLE gyms
+        ADD COLUMN IF NOT EXISTS country VARCHAR(100) DEFAULT 'India',
+        ADD COLUMN IF NOT EXISTS state VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS city VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS pincode VARCHAR(20),
+        ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES users(id) ON DELETE SET NULL;
+    `);
+    await pool.query(`
+      ALTER TABLE branches
+        ADD COLUMN IF NOT EXISTS country VARCHAR(100) DEFAULT 'India',
+        ADD COLUMN IF NOT EXISTS state VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS city VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS pincode VARCHAR(20),
+        ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES users(id) ON DELETE SET NULL;
+    `);
+    await pool.query(`
+      ALTER TABLE members
+        ADD COLUMN IF NOT EXISTS country VARCHAR(100) DEFAULT 'India',
+        ADD COLUMN IF NOT EXISTS state VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS city VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS pincode VARCHAR(20),
+        ADD COLUMN IF NOT EXISTS referred_by VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES users(id) ON DELETE SET NULL;
+    `);
     await pool.query(`
       UPDATE billing_plans SET max_gyms = 1, max_branches = 1 WHERE LOWER(name) IN ('starter', 'growth');
     `);
