@@ -3,6 +3,7 @@ const { resolveBranchAccess } = require("../middleware/tenantMiddleware");
 const { sanitizePhone, isValidPhone } = require("../utils/phoneValidation");
 const notificationService = require("../services/notificationService");
 const { appendCreatedAtDateFilter } = require("../utils/dateUtils");
+const { classifyLeadSource, normalizeMonthKey } = require("../utils/leadAnalyticsUtils");
 
 const LEAD_STATUSES = ["New", "Contacted", "Follow-up", "Trial", "Converted", "Lost"];
 
@@ -49,7 +50,7 @@ const parseFollowUpDate = (val) => {
 // ======================================================
 const createLead = async (req, res, next) => {
   try {
-    const { branch_id, full_name, email, phone, status, source, notes, interest_in, follow_up_date } = req.body;
+    const { branch_id, full_name, email, phone, status, source, source_category, campaign_id, notes, interest_in, follow_up_date } = req.body;
 
     if (!full_name || !full_name.trim() || !phone) {
       return res.status(400).json({
@@ -149,9 +150,11 @@ const createLead = async (req, res, next) => {
       }
     }
 
+    const resolvedSourceCategory = classifyLeadSource(source, source_category);
+
     const query = `
-      INSERT INTO leads (branch_id, full_name, email, phone, status, source, notes, interest_in, follow_up_date, created_by)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      INSERT INTO leads (branch_id, full_name, email, phone, status, source, source_category, campaign_id, notes, interest_in, follow_up_date, created_by)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
       RETURNING *;
     `;
     const values = [
@@ -161,6 +164,8 @@ const createLead = async (req, res, next) => {
       cleanPhone,
       normalizedStatus,
       source || null,
+      resolvedSourceCategory,
+      campaign_id || null,
       notes || null,
       interest_in || null,
       parsedFollowUpDate,
@@ -183,7 +188,7 @@ const createLead = async (req, res, next) => {
 // ======================================================
 const getLeads = async (req, res, next) => {
   try {
-    const { gymId, branchId, search, status, sort_by, sort_dir } = req.query;
+    const { gymId, branchId, search, status, sourceCategory, month, sort_by, sort_dir } = req.query;
     const page = parseInt(req.query.page, 10) || 1;
     const limit = parseInt(req.query.limit, 10) || 10;
     const offset = (page - 1) * limit;
@@ -193,6 +198,7 @@ const getLeads = async (req, res, next) => {
       LEFT JOIN branches b ON l.branch_id = b.id
       LEFT JOIN gyms g ON b.gym_id = g.id
       LEFT JOIN users cb ON cb.id = l.created_by
+      LEFT JOIN marketing_campaigns mc ON mc.id = l.campaign_id
     `;
     let conditions = [];
     let countParams = [];
@@ -244,6 +250,23 @@ const getLeads = async (req, res, next) => {
       queryParams.push(searchStr);
     }
 
+    const normalizedMonth = normalizeMonthKey(month);
+    if (normalizedMonth) {
+      conditions.push(`TO_CHAR(l.created_at AT TIME ZONE 'UTC', 'YYYY-MM') = $${countParams.length + 1}`);
+      countParams.push(normalizedMonth);
+      queryParams.push(normalizedMonth);
+    }
+
+    if (sourceCategory && ["internal_direct", "paid_marketing", "organic_external"].includes(sourceCategory)) {
+      if (sourceCategory === "internal_direct") {
+        conditions.push(`(l.source_category = 'internal_direct' OR (l.source_category IS NULL AND LOWER(COALESCE(l.source, '')) ~ '(referral|walk|direct|staff|internal|phone)'))`);
+      } else if (sourceCategory === "paid_marketing") {
+        conditions.push(`(l.source_category = 'paid_marketing' OR (l.source_category IS NULL AND LOWER(COALESCE(l.source, '')) ~ '(ad|paid|campaign|sponsored|meta|ppc|influencer|flyer|print|banner|hoarding)'))`);
+      } else {
+        conditions.push(`(l.source_category = 'organic_external' OR (l.source_category IS NULL AND NOT (LOWER(COALESCE(l.source, '')) ~ '(referral|walk|direct|staff|internal|phone|ad|paid|campaign|sponsored|meta|ppc|influencer|flyer|print|banner|hoarding)')))`);
+      }
+    }
+
     appendCreatedAtDateFilter(conditions, [countParams, queryParams], "l.created_at", req.query);
 
     if (conditions.length > 0) {
@@ -264,7 +287,8 @@ const getLeads = async (req, res, next) => {
 
     const countQuery = `SELECT COUNT(*) ${baseQuery}`;
     const dataQuery = `
-      SELECT l.*, g.name as gym_name, b.name as branch_name, cb.full_name as created_by_name 
+      SELECT l.*, b.gym_id as gym_id, g.name as gym_name, b.name as branch_name, cb.full_name as created_by_name,
+             mc.name as campaign_name, mc.channel as campaign_channel
       ${baseQuery}
       ${orderClause}
       LIMIT $${queryParams.length + 1} OFFSET $${queryParams.length + 2}
@@ -301,7 +325,7 @@ const getLeads = async (req, res, next) => {
 const updateLead = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { branch_id, full_name, email, phone, status, source, notes, interest_in, follow_up_date } = req.body;
+    const { branch_id, full_name, email, phone, status, source, source_category, campaign_id, notes, interest_in, follow_up_date } = req.body;
 
     const checkResult = await pool.query(
       `SELECT l.id, l.status, l.follow_up_date, b.gym_id, l.branch_id 
@@ -430,6 +454,10 @@ const updateLead = async (req, res, next) => {
       }
     }
 
+    const resolvedSourceCategory = (source !== undefined || source_category !== undefined)
+      ? classifyLeadSource(source, source_category)
+      : undefined;
+
     const query = `
       UPDATE leads
       SET branch_id = COALESCE($1::uuid, branch_id),
@@ -438,11 +466,13 @@ const updateLead = async (req, res, next) => {
           phone = COALESCE($4, phone),
           status = COALESCE($5, status),
           source = COALESCE($6, source),
-          notes = COALESCE($7, notes),
-          interest_in = COALESCE($8, interest_in),
-          follow_up_date = CASE WHEN $9::boolean THEN $10::date ELSE follow_up_date END,
+          source_category = COALESCE($7, source_category),
+          campaign_id = CASE WHEN $8::boolean THEN $9::uuid ELSE campaign_id END,
+          notes = COALESCE($10, notes),
+          interest_in = COALESCE($11, interest_in),
+          follow_up_date = CASE WHEN $12::boolean THEN $13::date ELSE follow_up_date END,
           updated_at = CURRENT_TIMESTAMP
-      WHERE id = $11
+      WHERE id = $14
       RETURNING *;
     `;
     const values = [
@@ -452,6 +482,9 @@ const updateLead = async (req, res, next) => {
       cleanPhone !== undefined ? cleanPhone : null,
       targetStatus || null,
       source || null,
+      resolvedSourceCategory || null,
+      campaign_id !== undefined,
+      campaign_id || null,
       notes || null,
       interest_in || null,
       follow_up_date !== undefined,
@@ -755,8 +788,8 @@ const convertLeadToMember = async (req, res, next) => {
       return res.status(403).json({ success: false, message: "You do not have access to this lead" });
     }
 
-    // Prevent converting twice
-    if (lead.status === "Converted" || lead.converted_member_id) {
+    // Prevent converting twice (only block if already linked to a member)
+    if (lead.converted_member_id) {
       client.release();
       return res.status(400).json({
         success: false,
@@ -910,7 +943,7 @@ const convertLeadToMember = async (req, res, next) => {
       return res.status(404).json({ success: false, message: "Lead not found" });
     }
 
-    if (lockRes.rows[0].status === "Converted" || lockRes.rows[0].converted_member_id) {
+    if (lockRes.rows[0].converted_member_id) {
       await client.query("ROLLBACK");
       client.release();
       return res.status(400).json({

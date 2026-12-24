@@ -10,6 +10,13 @@ const {
   deleteLeadInteraction,
   convertLeadToMember,
 } = require("../controllers/leadController");
+const {
+  getLeadAnalytics,
+  getCampaigns,
+  createCampaign,
+  updateCampaign,
+  deleteCampaign,
+} = require("../controllers/leadAnalyticsController");
 
 const authenticate = require("../middleware/authMiddleware");
 const authorizeRoles = require("../middleware/roleMiddleware");
@@ -20,6 +27,13 @@ const router = express.Router();
 
 router.use(authenticate);
 router.use(requirePlanModule("leads_crm"));
+
+// Analytics & Marketing Campaigns
+router.get("/analytics", authorizeRoles(...getAllowedRoles("leads", "view")), getLeadAnalytics);
+router.get("/campaigns", authorizeRoles(...getAllowedRoles("leads", "view")), getCampaigns);
+router.post("/campaigns", authorizeRoles(...getAllowedRoles("leads", "create")), createCampaign);
+router.put("/campaigns/:campaignId", authorizeRoles(...getAllowedRoles("leads", "edit")), updateCampaign);
+router.delete("/campaigns/:campaignId", authorizeRoles(...getAllowedRoles("leads", "delete")), deleteCampaign);
 
 router.post("/", authorizeRoles(...getAllowedRoles("leads", "create")), createLead);
 router.get("/", authorizeRoles(...getAllowedRoles("leads", "view")), getLeads);

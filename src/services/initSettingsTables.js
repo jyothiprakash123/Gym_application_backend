@@ -372,6 +372,42 @@ const initSettingsTables = async () => {
       }
     }
 
+    // 8. Ensure marketing_campaigns table and lead analytics columns exist
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS marketing_campaigns (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        gym_id UUID REFERENCES gyms(id) ON DELETE CASCADE,
+        branch_id UUID REFERENCES branches(id) ON DELETE SET NULL,
+        name VARCHAR(150) NOT NULL,
+        channel VARCHAR(100) NOT NULL DEFAULT 'Paid Ads',
+        campaign_month VARCHAR(7) NOT NULL,
+        expenditure NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        start_date DATE,
+        end_date DATE,
+        notes TEXT,
+        created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      );
+    `);
+
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_marketing_campaigns_gym_month
+      ON marketing_campaigns (gym_id, campaign_month);
+    `);
+
+    await pool.query(`
+      ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_category VARCHAR(50);
+    `);
+
+    await pool.query(`
+      ALTER TABLE leads ADD COLUMN IF NOT EXISTS campaign_id UUID REFERENCES marketing_campaigns(id) ON DELETE SET NULL;
+    `);
+
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_leads_campaign_id ON leads (campaign_id);
+    `);
+
     console.log("Settings and Messages tables initialized successfully.");
   } catch (error) {
     console.error("Error initializing settings tables:", error);
