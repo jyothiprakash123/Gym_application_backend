@@ -4,6 +4,7 @@ const {
   getBillingPlans,
   getBillingPlanById,
   updateBillingPlan,
+  reorderBillingPlans,
   deleteBillingPlan,
   hardDeleteBillingPlan
 } = require("../controllers/billingPlanController");
@@ -15,6 +16,7 @@ const router = express.Router();
 
 router.post("/", authenticate, authorizeRoles("system-admin"), createBillingPlan);
 router.get("/", authenticate, authorizeRoles("system-admin", "super-admin"), getBillingPlans);
+router.put("/reorder", authenticate, authorizeRoles("system-admin"), reorderBillingPlans);
 router.get("/:id", authenticate, authorizeRoles("system-admin", "super-admin"), getBillingPlanById);
 router.put("/:id", authenticate, authorizeRoles("system-admin"), updateBillingPlan);
 router.delete("/:id", authenticate, authorizeRoles("system-admin"), deleteBillingPlan);
