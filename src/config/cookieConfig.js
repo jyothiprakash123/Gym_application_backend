@@ -28,7 +28,7 @@ const getBaseCookieOptions = () => {
 
   // Determine sameSite setting:
   // - If COOKIE_SAMESITE is explicitly set, respect it.
-  // - If COOKIE_DOMAIN is set in production (e.g. .flezora.com for app.flezora.com & api.flezora.com),
+  // - If COOKIE_DOMAIN is set in production (e.g. .flexaura.com for app.flexaura.com & api.flexaura.com),
   //   default to "lax" so iOS WebKit ITP treats cookies as strictly first-party.
   // - Otherwise in production cross-site deployments, default to "none".
   // - In development (localhost HTTP), default to "lax".
@@ -66,7 +66,7 @@ const getBaseCookieOptions = () => {
     path: "/",
   };
 
-  // Set shared parent domain when frontend & backend share a root domain (e.g. .flezora.com)
+  // Set shared parent domain when frontend & backend share a root domain (e.g. .flexaura.com)
   if (cookieDomain) {
     options.domain = cookieDomain;
   }
@@ -105,9 +105,32 @@ const getClearCookieOptions = () => {
   };
 };
 
+/**
+ * Optional cookie name prefix for isolating environments that share a parent
+ * domain (e.g. COOKIE_PREFIX=dev_ produces dev_accessToken, dev_refreshToken,
+ * dev_member_access_token). Empty in production so default names stay unchanged.
+ */
+const getCookiePrefix = () => {
+  const raw = (process.env.COOKIE_PREFIX || "").trim();
+  if (raw && !/^[a-zA-Z0-9_-]+$/.test(raw)) {
+    throw new Error(
+      `[CookieConfig] Invalid COOKIE_PREFIX "${raw}". Use only letters, numbers, "_" or "-".`
+    );
+  }
+  return raw;
+};
+
+const getAccessCookieName = () => `${getCookiePrefix()}accessToken`;
+const getRefreshCookieName = () => `${getCookiePrefix()}refreshToken`;
+const getMemberCookieName = () => `${getCookiePrefix()}member_access_token`;
+
 module.exports = {
   getBaseCookieOptions,
   getRefreshCookieOptions,
   getAccessCookieOptions,
   getClearCookieOptions,
+  getCookiePrefix,
+  getAccessCookieName,
+  getRefreshCookieName,
+  getMemberCookieName,
 };

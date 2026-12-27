@@ -1,6 +1,44 @@
 const pool = require("../config/db");
 const { resolveBranchAccess, canUserAccessBranch } = require("../middleware/tenantMiddleware");
 const { appendCreatedAtDateFilter } = require("../utils/dateUtils");
+const { resolvePlanLimits } = require("../utils/planLimits");
+
+const checkActiveBranchLimit = async (gymId) => {
+  const planRes = await pool.query(
+    `SELECT bp.name, bp.max_gyms, bp.max_branches
+     FROM gyms g
+     LEFT JOIN billing_plans bp ON bp.id = g.billing_plan_id
+     WHERE g.id = $1
+     LIMIT 1`,
+    [gymId]
+  );
+
+  const planRow = planRes.rows[0] || { name: "Starter" };
+  const limits = resolvePlanLimits(planRow);
+
+  if (limits.maxBranches === -1) {
+    return { allowed: true, limits };
+  }
+
+  const countRes = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM branches WHERE gym_id = $1 AND is_active = true`,
+    [gymId]
+  );
+  const activeCount = countRes.rows[0]?.count || 0;
+
+  if (activeCount >= limits.maxBranches) {
+    const key = limits.planName.toLowerCase();
+    const message =
+      key === "pro"
+        ? "Your Pro plan supports up to 5 active branches. Please upgrade to Enterprise to add more branches."
+        : key === "enterprise"
+          ? `Your Enterprise plan limit of ${limits.maxBranches} active branch(es) has been reached.`
+          : `Your ${limits.planName} plan supports only ${limits.maxBranches} branch. Please upgrade your plan to add more branches.`;
+    return { allowed: false, message, limits };
+  }
+
+  return { allowed: true, limits };
+};
 
 // ======================================================
 // CREATE BRANCH
@@ -12,8 +50,11 @@ const createBranch = async (req, res, next) => {
       gymId: clientGymId,
       managerId,
       name,
-      address,
+      country,
+      state,
       city,
+      address,
+      pincode,
       phone,
       email,
       openingTime,
@@ -72,6 +113,15 @@ const createBranch = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: "Gym is inactive",
+      });
+    }
+
+    const branchLimitCheck = await checkActiveBranchLimit(effectiveGymId);
+    if (!branchLimitCheck.allowed) {
+      return res.status(403).json({
+        success: false,
+        code: "PLAN_BRANCH_LIMIT_REACHED",
+        message: branchLimitCheck.message,
       });
     }
 
@@ -138,8 +188,11 @@ const createBranch = async (req, res, next) => {
         gym_id,
         manager_id,
         name,
-        address,
+        country,
+        state,
         city,
+        address,
+        pincode,
         phone,
         email,
         opening_time,
@@ -148,15 +201,18 @@ const createBranch = async (req, res, next) => {
       )
       VALUES (
         $1, $2, $3, $4, $5,
-        $6, $7, $8, $9, $10
+        $6, $7, $8, $9, $10, $11, $12, $13
       )
       RETURNING
         id,
         gym_id,
         manager_id,
         name,
-        address,
+        country,
+        state,
         city,
+        address,
+        pincode,
         phone,
         email,
         opening_time,
@@ -170,8 +226,11 @@ const createBranch = async (req, res, next) => {
         effectiveGymId,
         managerId || null,
         name.trim(),
-        address || null,
-        city || null,
+        country ? country.trim() : "India",
+        state ? state.trim() : null,
+        city ? city.trim() : null,
+        address ? address.trim() : null,
+        pincode ? String(pincode).trim() : null,
         phone || null,
         email ? email.trim().toLowerCase() : null,
         openingTime || null,
@@ -285,8 +344,11 @@ const getBranches = async (req, res, next) => {
         b.gym_id,
         b.manager_id,
         b.name,
-        b.address,
+        b.country,
+        b.state,
         b.city,
+        b.address,
+        b.pincode,
         b.phone,
         b.email,
         b.opening_time,
@@ -340,8 +402,11 @@ const getBranchById = async (req, res, next) => {
         b.gym_id,
         b.manager_id,
         b.name,
-        b.address,
+        b.country,
+        b.state,
         b.city,
+        b.address,
+        b.pincode,
         b.phone,
         b.email,
         b.opening_time,
@@ -409,8 +474,11 @@ const updateBranch = async (req, res, next) => {
     const {
       managerId,
       name,
-      address,
+      country,
+      state,
       city,
+      address,
+      pincode,
       phone,
       email,
       openingTime,
@@ -424,7 +492,7 @@ const updateBranch = async (req, res, next) => {
 
     const branchResult = await pool.query(
       `
-      SELECT id, gym_id, manager_id
+      SELECT id, gym_id, manager_id, is_active
       FROM branches
       WHERE id = $1
       LIMIT 1
@@ -530,6 +598,17 @@ const updateBranch = async (req, res, next) => {
       }
     }
 
+    if (isActive === true && branch.is_active === false) {
+      const branchLimitCheck = await checkActiveBranchLimit(branch.gym_id);
+      if (!branchLimitCheck.allowed) {
+        return res.status(403).json({
+          success: false,
+          code: "PLAN_BRANCH_LIMIT_REACHED",
+          message: branchLimitCheck.message,
+        });
+      }
+    }
+
     // ----------------------------------------------
     // Update
     // ----------------------------------------------
@@ -540,8 +619,11 @@ const updateBranch = async (req, res, next) => {
       SET
         manager_id = COALESCE($1, manager_id),
         name = COALESCE($2, name),
-        address = COALESCE($3, address),
-        city = COALESCE($4, city),
+        country = COALESCE($11, country),
+        state = CASE WHEN $12 = '' THEN NULL ELSE COALESCE($12, state) END,
+        city = CASE WHEN $4 = '' THEN NULL ELSE COALESCE($4, city) END,
+        address = CASE WHEN $3 = '' THEN NULL ELSE COALESCE($3, address) END,
+        pincode = CASE WHEN $13 = '' THEN NULL ELSE COALESCE($13, pincode) END,
         phone = COALESCE($5, phone),
         email = COALESCE($6, email),
         opening_time = COALESCE($7, opening_time),
@@ -554,8 +636,11 @@ const updateBranch = async (req, res, next) => {
         gym_id,
         manager_id,
         name,
-        address,
+        country,
+        state,
         city,
+        address,
+        pincode,
         phone,
         email,
         opening_time,
@@ -567,14 +652,17 @@ const updateBranch = async (req, res, next) => {
       [
         managerId,
         name ? name.trim() : null,
-        address,
-        city,
+        typeof address === "string" ? address.trim() : null,
+        typeof city === "string" ? city.trim() : null,
         phone,
         email ? email.trim().toLowerCase() : null,
         openingTime,
         closingTime,
         isActive,
         id,
+        typeof country === "string" ? country.trim() || null : null,
+        typeof state === "string" ? state.trim() : null,
+        typeof pincode === "string" ? pincode.trim() : null,
       ]
     );
 

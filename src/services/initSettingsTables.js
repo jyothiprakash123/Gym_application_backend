@@ -86,6 +86,58 @@ const initSettingsTables = async () => {
       ON gym_role_permissions (COALESCE(gym_id, '00000000-0000-0000-0000-000000000000'), role_id, permission_key);
     `);
 
+    // 2b. Ensure can_create_gym on users, max_gyms on billing_plans, and suspension columns on gyms
+    await pool.query(`
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS can_create_gym BOOLEAN NOT NULL DEFAULT FALSE;
+    `);
+    await pool.query(`
+      ALTER TABLE gyms ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN NOT NULL DEFAULT FALSE;
+    `);
+    await pool.query(`
+      ALTER TABLE gyms ADD COLUMN IF NOT EXISTS suspended_reason TEXT;
+    `);
+    await pool.query(`
+      ALTER TABLE gyms ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMP WITH TIME ZONE;
+    `);
+    await pool.query(`
+      ALTER TABLE billing_plans ADD COLUMN IF NOT EXISTS max_gyms INTEGER NOT NULL DEFAULT 1;
+    `);
+    // Ensure location & audit columns exist on gyms, branches, and members
+    await pool.query(`
+      ALTER TABLE gyms
+        ADD COLUMN IF NOT EXISTS country VARCHAR(100) DEFAULT 'India',
+        ADD COLUMN IF NOT EXISTS state VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS city VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS pincode VARCHAR(20),
+        ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES users(id) ON DELETE SET NULL;
+    `);
+    await pool.query(`
+      ALTER TABLE branches
+        ADD COLUMN IF NOT EXISTS country VARCHAR(100) DEFAULT 'India',
+        ADD COLUMN IF NOT EXISTS state VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS city VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS pincode VARCHAR(20),
+        ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES users(id) ON DELETE SET NULL;
+    `);
+    await pool.query(`
+      ALTER TABLE members
+        ADD COLUMN IF NOT EXISTS country VARCHAR(100) DEFAULT 'India',
+        ADD COLUMN IF NOT EXISTS state VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS city VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS pincode VARCHAR(20),
+        ADD COLUMN IF NOT EXISTS referred_by VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES users(id) ON DELETE SET NULL;
+    `);
+    await pool.query(`
+      UPDATE billing_plans SET max_gyms = 1, max_branches = 1 WHERE LOWER(name) IN ('starter', 'growth');
+    `);
+    await pool.query(`
+      UPDATE billing_plans SET max_gyms = 1, max_branches = 5 WHERE LOWER(name) = 'pro';
+    `);
+    await pool.query(`
+      UPDATE billing_plans SET max_gyms = -1 WHERE LOWER(name) = 'enterprise' AND max_gyms = 1;
+    `);
+
     // 3. Create messages table for branch announcements and notices
     await pool.query(`
       CREATE TABLE IF NOT EXISTS messages (
@@ -204,6 +256,32 @@ const initSettingsTables = async () => {
       `, [roleRow.id, workflowMenuItemId]);
     }
 
+    // 4d. Ensure Manage Users menu item is available on Growth+ plans for system-admin, super-admin, and admin
+    const usersMenuCheck = await pool.query("SELECT id FROM menu_items WHERE path = '/users'");
+    let usersMenuItemId;
+    if (usersMenuCheck.rows.length === 0) {
+      const insertUsersMenu = await pool.query(`
+        INSERT INTO menu_items (id, type, path, icon, text, plan, required_role, sort_order)
+        VALUES (gen_random_uuid(), 'link', '/users', 'UserCog', 'Manage Users', 'Growth', NULL, 16)
+        RETURNING id
+      `);
+      usersMenuItemId = insertUsersMenu.rows[0].id;
+    } else {
+      usersMenuItemId = usersMenuCheck.rows[0].id;
+      await pool.query("UPDATE menu_items SET plan = 'Growth', required_role = NULL WHERE id = $1", [usersMenuItemId]);
+    }
+
+    const userManageRoles = await pool.query(
+      "SELECT id FROM roles WHERE LOWER(name) IN ('system-admin', 'super-admin', 'admin')"
+    );
+    for (const roleRow of userManageRoles.rows) {
+      await pool.query(`
+        INSERT INTO role_menu_items (role_id, menu_item_id)
+        VALUES ($1, $2)
+        ON CONFLICT DO NOTHING
+      `, [roleRow.id, usersMenuItemId]);
+    }
+
     // 5. Seed Common defaults in gym_module_configs if none exist
     const commonCountRes = await pool.query(`
       SELECT COUNT(*) as count FROM gym_module_configs WHERE gym_id IS NULL;
@@ -293,6 +371,42 @@ const initSettingsTables = async () => {
         }
       }
     }
+
+    // 8. Ensure marketing_campaigns table and lead analytics columns exist
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS marketing_campaigns (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        gym_id UUID REFERENCES gyms(id) ON DELETE CASCADE,
+        branch_id UUID REFERENCES branches(id) ON DELETE SET NULL,
+        name VARCHAR(150) NOT NULL,
+        channel VARCHAR(100) NOT NULL DEFAULT 'Paid Ads',
+        campaign_month VARCHAR(7) NOT NULL,
+        expenditure NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        start_date DATE,
+        end_date DATE,
+        notes TEXT,
+        created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      );
+    `);
+
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_marketing_campaigns_gym_month
+      ON marketing_campaigns (gym_id, campaign_month);
+    `);
+
+    await pool.query(`
+      ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_category VARCHAR(50);
+    `);
+
+    await pool.query(`
+      ALTER TABLE leads ADD COLUMN IF NOT EXISTS campaign_id UUID REFERENCES marketing_campaigns(id) ON DELETE SET NULL;
+    `);
+
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_leads_campaign_id ON leads (campaign_id);
+    `);
 
     console.log("Settings and Messages tables initialized successfully.");
   } catch (error) {

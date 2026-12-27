@@ -1,6 +1,8 @@
 const pool = require("../config/db");
 const { appendCreatedAtDateFilter } = require("../utils/dateUtils");
 
+const isSystemAdminUser = (req) => req.user?.role_name?.toLowerCase() === "system-admin";
+
 // ======================================================
 // CREATE MESSAGE
 // ======================================================
@@ -33,14 +35,12 @@ const createMessage = async (req, res, next) => {
       });
     }
 
-    // Determine target gym
-    let finalGymId = gymId;
-    if (!finalGymId) {
-      if (branchId) {
-        const bRes = await pool.query("SELECT gym_id FROM branches WHERE id = $1", [branchId]);
-        if (bRes.rows.length > 0) {
-          finalGymId = bRes.rows[0].gym_id;
-        }
+    // Determine target gym (non-system-admin users are locked to their own gym)
+    let finalGymId = isSystemAdminUser(req) ? gymId : req.user?.gym_id;
+    if (!finalGymId && branchId) {
+      const bRes = await pool.query("SELECT gym_id FROM branches WHERE id = $1", [branchId]);
+      if (bRes.rows.length > 0) {
+        finalGymId = bRes.rows[0].gym_id;
       }
     }
 
@@ -141,8 +141,11 @@ const getMessages = async (req, res, next) => {
     const conditions = [];
     const params = [];
 
-    // Role-based gym access for gym admins
-    if (req.user?.role_name === "admin" && req.user?.gym_id) {
+    // Enforce tenant gym isolation for all non-system-admin users
+    if (!isSystemAdminUser(req)) {
+      if (!req.user?.gym_id) {
+        return res.status(403).json({ success: false, message: "Tenant gym context required" });
+      }
       params.push(req.user.gym_id);
       conditions.push(`m.gym_id = $${params.length}`);
     } else if (gymId) {
@@ -283,6 +286,13 @@ const getMessageById = async (req, res, next) => {
       });
     }
 
+    if (!isSystemAdminUser(req) && result.rows[0].gym_id !== req.user?.gym_id) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied: message belongs to a different gym",
+      });
+    }
+
     return res.status(200).json({
       success: true,
       data: {
@@ -321,6 +331,12 @@ const updateMessage = async (req, res, next) => {
     }
 
     const currentMsg = checkRes.rows[0];
+    if (!isSystemAdminUser(req) && currentMsg.gym_id !== req.user?.gym_id) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied: message belongs to a different gym",
+      });
+    }
     const finalBranchId = branchId !== undefined 
       ? (branchId && branchId !== "all" ? branchId : null) 
       : currentMsg.branch_id;
@@ -387,6 +403,14 @@ const toggleMessageStatus = async (req, res, next) => {
   try {
     const { id } = req.params;
 
+    const existing = await pool.query("SELECT id, gym_id FROM messages WHERE id = $1", [id]);
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ success: false, message: "Message not found" });
+    }
+    if (!isSystemAdminUser(req) && existing.rows[0].gym_id !== req.user?.gym_id) {
+      return res.status(403).json({ success: false, message: "Access denied: message belongs to a different gym" });
+    }
+
     const result = await pool.query(`
       UPDATE messages
       SET is_active = NOT is_active, updated_at = NOW()
@@ -420,6 +444,14 @@ const toggleMessageStatus = async (req, res, next) => {
 const deleteMessage = async (req, res, next) => {
   try {
     const { id } = req.params;
+
+    const existing = await pool.query("SELECT id, gym_id FROM messages WHERE id = $1", [id]);
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ success: false, message: "Message not found" });
+    }
+    if (!isSystemAdminUser(req) && existing.rows[0].gym_id !== req.user?.gym_id) {
+      return res.status(403).json({ success: false, message: "Access denied: message belongs to a different gym" });
+    }
 
     const result = await pool.query("DELETE FROM messages WHERE id = $1 RETURNING id", [id]);
 
@@ -466,6 +498,12 @@ const getRecipientsPreview = async (req, res, next) => {
     }
 
     const message = msgRes.rows[0];
+    if (!isSystemAdminUser(req) && message.gym_id !== req.user?.gym_id) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied: message belongs to a different gym",
+      });
+    }
 
     // Fetch members matching the message branch/gym scope
     let membersQuery = "";
@@ -565,6 +603,12 @@ const sendMessageToMembers = async (req, res, next) => {
     }
 
     const message = msgRes.rows[0];
+    if (!isSystemAdminUser(req) && message.gym_id !== req.user?.gym_id) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied: message belongs to a different gym",
+      });
+    }
 
     // Fetch active members who have an email
     let membersQuery = "";

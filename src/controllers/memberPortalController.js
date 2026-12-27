@@ -1,9 +1,10 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const pool = require("../config/db");
-const { getBaseCookieOptions } = require("../config/cookieConfig");
-
-const MEMBER_COOKIE_NAME = "member_access_token";
+const {
+  getBaseCookieOptions,
+  getMemberCookieName,
+} = require("../config/cookieConfig");
 
 const issueMemberSession = (res, member) => {
   const token = jwt.sign(
@@ -17,7 +18,7 @@ const issueMemberSession = (res, member) => {
     { expiresIn: "7d" }
   );
 
-  res.cookie(MEMBER_COOKIE_NAME, token, {
+  res.cookie(getMemberCookieName(), token, {
     ...getBaseCookieOptions(),
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
@@ -44,7 +45,8 @@ const activateMemberPortal = async (req, res, next) => {
 
     const memberRes = await pool.query(
       `
-      SELECT m.*, b.gym_id, b.name AS branch_name, g.name AS gym_name, g.logo_url AS gym_logo_url
+      SELECT m.*, b.gym_id, b.name AS branch_name, g.name AS gym_name, g.logo_url AS gym_logo_url,
+             g.is_active AS gym_is_active, COALESCE(g.is_suspended, false) AS gym_is_suspended
       FROM members m
       JOIN branches b ON b.id = m.branch_id
       JOIN gyms g ON g.id = b.gym_id
@@ -67,6 +69,22 @@ const activateMemberPortal = async (req, res, next) => {
       return res.status(403).json({
         success: false,
         message: "Your membership profile is inactive. Please contact your gym.",
+      });
+    }
+
+    if (member.gym_is_suspended) {
+      return res.status(403).json({
+        success: false,
+        code: "GYM_SUSPENDED",
+        message: "Your gym account has been suspended. Access is temporarily unavailable.",
+      });
+    }
+
+    if (member.gym_is_active === false) {
+      return res.status(403).json({
+        success: false,
+        code: "GYM_INACTIVE",
+        message: "Your gym account is currently inactive.",
       });
     }
 
@@ -126,7 +144,8 @@ const loginMemberPortal = async (req, res, next) => {
     const memberRes = isEmail
       ? await pool.query(
           `
-          SELECT m.*, b.gym_id, b.name AS branch_name, g.name AS gym_name, g.logo_url AS gym_logo_url
+          SELECT m.*, b.gym_id, b.name AS branch_name, g.name AS gym_name, g.logo_url AS gym_logo_url,
+                 g.is_active AS gym_is_active, COALESCE(g.is_suspended, false) AS gym_is_suspended
           FROM members m
           JOIN branches b ON b.id = m.branch_id
           JOIN gyms g ON g.id = b.gym_id
@@ -137,7 +156,8 @@ const loginMemberPortal = async (req, res, next) => {
         )
       : await pool.query(
           `
-          SELECT m.*, b.gym_id, b.name AS branch_name, g.name AS gym_name, g.logo_url AS gym_logo_url
+          SELECT m.*, b.gym_id, b.name AS branch_name, g.name AS gym_name, g.logo_url AS gym_logo_url,
+                 g.is_active AS gym_is_active, COALESCE(g.is_suspended, false) AS gym_is_suspended
           FROM members m
           JOIN branches b ON b.id = m.branch_id
           JOIN gyms g ON g.id = b.gym_id
@@ -159,6 +179,22 @@ const loginMemberPortal = async (req, res, next) => {
       return res.status(403).json({
         success: false,
         message: "Your member account is inactive. Please contact your gym.",
+      });
+    }
+
+    if (member.gym_is_suspended) {
+      return res.status(403).json({
+        success: false,
+        code: "GYM_SUSPENDED",
+        message: "Your gym account has been suspended. Access is temporarily unavailable.",
+      });
+    }
+
+    if (member.gym_is_active === false) {
+      return res.status(403).json({
+        success: false,
+        code: "GYM_INACTIVE",
+        message: "Your gym account is currently inactive.",
       });
     }
 
@@ -201,7 +237,7 @@ const loginMemberPortal = async (req, res, next) => {
 };
 
 const logoutMemberPortal = async (req, res) => {
-  res.clearCookie(MEMBER_COOKIE_NAME, getBaseCookieOptions());
+  res.clearCookie(getMemberCookieName(), getBaseCookieOptions());
   return res.status(200).json({
     success: true,
     message: "Signed out successfully",
@@ -233,8 +269,8 @@ const getMemberOverview = async (req, res, next) => {
           mm.start_date,
           mm.end_date,
           mm.status,
-          mm.hold_start_date,
-          mm.hold_end_date,
+          mm.freeze_start AS hold_start_date,
+          mm.freeze_end AS hold_end_date,
           mm.created_at,
           mp.name AS plan_name,
           mp.duration_days,
@@ -280,15 +316,15 @@ const getMemberOverview = async (req, res, next) => {
         SELECT
           a.id,
           a.attendance_date,
-          a.check_in_time,
-          a.check_out_time,
+          a.check_in AS check_in_time,
+          a.check_out AS check_out_time,
           a.status,
-          a.method,
+          a.check_in_method AS method,
           b.name AS branch_name
         FROM attendance a
         LEFT JOIN branches b ON b.id = a.branch_id
         WHERE a.member_id = $1
-        ORDER BY a.attendance_date DESC, a.check_in_time DESC
+        ORDER BY a.attendance_date DESC, a.check_in DESC
         LIMIT 60
         `,
         [memberId]

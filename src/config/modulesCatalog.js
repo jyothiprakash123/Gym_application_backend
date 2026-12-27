@@ -9,6 +9,7 @@ const MODULES_CATALOG = [
   { id: "branches", name: "Branches", path: "/branches", icon: "Building2", category: "Core", description: "Configure gym branches and location-level access", is_enabled: true, plan: "Growth" },
   { id: "members", name: "Members", path: "/members", icon: "Users", category: "People", description: "Register, manage, track memberships, duplicate & view member profiles", is_enabled: true, plan: "Starter" },
   { id: "staff", name: "Staff", path: "/staff", icon: "Briefcase", category: "People", description: "Manage instructors, front desk staff, payroll and shifts", is_enabled: true, plan: "Growth" },
+  { id: "users", name: "Manage Users", path: "/users", icon: "UserCog", category: "People", description: "Manage gym user accounts and role assignments", is_enabled: true, plan: "Growth" },
   { id: "leads_crm", name: "Leads / CRM", path: "/leads-crm", icon: "Target", category: "People", description: "Capture prospects, conversion pipelines, and sales follow-ups", is_enabled: true, plan: "Growth" },
   { id: "attendance", name: "Attendance", path: "/attendance", icon: "Calendar", category: "Operations", description: "Daily check-ins, manual logs, qr codes, and attendance history", is_enabled: true, plan: "Starter" },
   { id: "face_fingerprint", name: "Face & Fingerprint", path: "/face-fingerprint", icon: "Fingerprint", category: "Operations", description: "Biometric device synchronization and access turnstile control", is_enabled: true, plan: "Growth" },
@@ -36,9 +37,9 @@ const MODULES_CATALOG = [
 
 const DEFAULT_PLAN_MODULES = {
   Starter: ["dashboard", "members", "attendance", "membership_plans", "payments", "notifications", "settings", "workflow"],
-  Growth: ["dashboard", "members", "attendance", "membership_plans", "payments", "gym", "branches", "staff", "leads_crm", "expenses", "notifications", "settings", "workflow"],
-  Pro: ["dashboard", "members", "attendance", "membership_plans", "payments", "gym", "branches", "staff", "leads_crm", "expenses", "notifications", "settings", "workflow"],
-  Enterprise: ["dashboard", "members", "attendance", "membership_plans", "payments", "gym", "branches", "staff", "leads_crm", "expenses", "notifications", "settings", "workflow"],
+  Growth: ["dashboard", "members", "attendance", "membership_plans", "payments", "gym", "branches", "staff", "users", "leads_crm", "expenses", "notifications", "settings", "workflow"],
+  Pro: ["dashboard", "members", "attendance", "membership_plans", "payments", "gym", "branches", "staff", "users", "leads_crm", "expenses", "notifications", "settings", "workflow"],
+  Enterprise: ["dashboard", "members", "attendance", "membership_plans", "payments", "gym", "branches", "staff", "users", "leads_crm", "expenses", "notifications", "settings", "workflow"],
 };
 
 module.exports = {

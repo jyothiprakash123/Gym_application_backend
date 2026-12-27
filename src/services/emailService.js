@@ -1,7 +1,7 @@
 const nodemailer = require("nodemailer");
 
 /**
- * Flezora Email & SMTP Service
+ * FlexAura Email & SMTP Service
  * Supports standard SMTP (Gmail, Outlook, SendGrid, Amazon SES, Mailgun, custom SMTP)
  * with a resilient development fallback if SMTP credentials are not yet set in .env.
  */
@@ -57,12 +57,12 @@ class EmailService {
       fromEmail ||
       process.env.SMTP_FROM ||
       (process.env.MAIL_FROM_EMAIL
-        ? `"${process.env.MAIL_FROM_NAME || "Flezora"}" <${process.env.MAIL_FROM_EMAIL}>`
+        ? `"${process.env.MAIL_FROM_NAME || "FlexAura"}" <${process.env.MAIL_FROM_EMAIL}>`
         : null) ||
       (process.env.SMTP_USER
-        ? `"${process.env.MAIL_FROM_NAME || "Flezora"}" <${process.env.SMTP_USER}>`
+        ? `"${process.env.MAIL_FROM_NAME || "FlexAura"}" <${process.env.SMTP_USER}>`
         : null) ||
-      '"Flezora" <notifications@flezora.com>'
+      '"FlexAura" <notifications@flexaura.com>'
     );
   }
 
@@ -114,10 +114,10 @@ class EmailService {
           <!-- Header -->
           <div style="background: linear-gradient(135deg, #0047FF 0%, #00D2FF 100%); padding: 28px 24px; text-align: center;">
             <div style="font-size: 24px; font-weight: 800; color: #ffffff; letter-spacing: -0.5px; margin-bottom: 4px;">
-              Flezora
+              FlexAura
             </div>
             <div style="font-size: 13px; color: #e0f2fe; font-weight: 500;">
-              ${safeGymName || "Flezora Fitness Club"} • ${safeBranchName || "All Branches (Common Notice)"}
+              ${safeGymName || "FlexAura Fitness Club"} • ${safeBranchName || "All Branches (Common Notice)"}
             </div>
           </div>
 
@@ -151,8 +151,8 @@ class EmailService {
 
           <!-- Footer -->
           <div style="background-color: #f1f5f9; padding: 18px 24px; text-align: center; border-top: 1px solid #e2e8f0; font-size: 12px; color: #94a3b8;">
-            <p style="margin: 0 0 4px 0;">This is an automated announcement sent to active members of Flezora.</p>
-            <p style="margin: 0;">© ${new Date().getFullYear()} Flezora SaaS. All rights reserved.</p>
+            <p style="margin: 0 0 4px 0;">This is an automated announcement sent to active members of FlexAura.</p>
+            <p style="margin: 0;">© ${new Date().getFullYear()} FlexAura SaaS. All rights reserved.</p>
           </div>
 
         </div>
@@ -168,9 +168,9 @@ class EmailService {
     const safeTitle = this.escapeHtml(title);
     const safeMemberName = this.escapeHtml(memberName);
     const safeBody = this.escapeHtml(body);
-    const safeGymName = this.escapeHtml(gymName || "Flezora Fitness Club");
+    const safeGymName = this.escapeHtml(gymName || "FlexAura Fitness Club");
     const safeFooter = this.escapeHtml(
-      footerNote || "This is an automated notification from Flezora."
+      footerNote || "This is an automated notification from FlexAura."
     );
 
     return `
@@ -269,8 +269,8 @@ class EmailService {
         const result = await this.sendEmail({
           to: job.recipient,
           toName: payload.memberName || "Member",
-          subject: payload.subject || `[Flezora Notice] ${payload.title}`,
-          text: `${payload.title}\n\n${payload.content}\n\nFlezora Notice`,
+          subject: payload.subject || `[FlexAura Notice] ${payload.title}`,
+          text: `${payload.title}\n\n${payload.content}\n\nFlexAura Notice`,
           html,
           fromEmail: payload.fromEmail || null,
         });
@@ -282,7 +282,7 @@ class EmailService {
         return result;
       }
 
-      const subject = payload.subject || payload.title || "Flezora Notification";
+      const subject = payload.subject || payload.title || "FlexAura Notification";
       const body = payload.body || payload.message || payload.content || "";
       const html =
         payload.html ||
@@ -322,7 +322,7 @@ class EmailService {
       return { success: false, message: "No recipients provided" };
     }
 
-    const emailSubject = `[Flezora Notice] ${title}`;
+    const emailSubject = `[FlexAura Notice] ${title}`;
 
     let sentCount = 0;
     const errors = [];
@@ -345,7 +345,7 @@ class EmailService {
         to: recipient.email,
         toName: recipient.name || "Member",
         subject: emailSubject,
-        text: `${title}\n\n${content}\n\nFlezora Notice`,
+        text: `${title}\n\n${content}\n\nFlexAura Notice`,
         html,
         fromEmail,
       });

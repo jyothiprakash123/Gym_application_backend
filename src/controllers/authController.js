@@ -12,6 +12,8 @@ const {
   getRefreshCookieOptions,
   getAccessCookieOptions,
   getClearCookieOptions,
+  getAccessCookieName,
+  getRefreshCookieName,
 } = require("../config/cookieConfig");
 
 // ======================================================
@@ -54,9 +56,13 @@ const login = async (req, res, next) => {
         u.branch_id,
         u.is_active,
         u.last_login,
+        COALESCE(u.can_create_gym, false) AS can_create_gym,
         r.name AS role_name,
         g.name AS gym_name,
         g.logo_url AS gym_logo_url,
+        g.is_active AS gym_is_active,
+        COALESCE(g.is_suspended, false) AS gym_is_suspended,
+        g.suspended_reason AS gym_suspended_reason,
         bp.name AS billing_plan_name,
         b.name AS branch_name
       FROM users u
@@ -109,6 +115,26 @@ const login = async (req, res, next) => {
       });
     }
 
+    if (user.role_name !== "system-admin") {
+      if (user.gym_is_suspended) {
+        return res.status(403).json({
+          success: false,
+          code: "GYM_SUSPENDED",
+          message: user.gym_suspended_reason
+            ? `Your gym account has been suspended (${user.gym_suspended_reason}). Please contact support.`
+            : "Your gym account has been suspended. Please contact your system administrator.",
+        });
+      }
+
+      if (user.gym_id && user.gym_is_active === false) {
+        return res.status(403).json({
+          success: false,
+          code: "GYM_INACTIVE",
+          message: "Your gym account is inactive. Please contact your system administrator.",
+        });
+      }
+    }
+
     // ----------------------------------------------
     // 4. Verify password
     // ----------------------------------------------
@@ -139,7 +165,8 @@ const login = async (req, res, next) => {
         city,
         state,
         country,
-        is_active
+        is_active,
+        COALESCE(is_suspended, false) AS is_suspended
       FROM gyms
       WHERE owner_id = $1
       LIMIT 1
@@ -186,13 +213,13 @@ const login = async (req, res, next) => {
     // ----------------------------------------------
 
     res.cookie(
-      "refreshToken",
+      getRefreshCookieName(),
       refreshToken,
       getRefreshCookieOptions()
     );
 
     res.cookie(
-      "accessToken",
+      getAccessCookieName(),
       accessToken,
       getAccessCookieOptions()
     );
@@ -226,6 +253,7 @@ const login = async (req, res, next) => {
           },
           role_name: user.role_name,
           roleName: user.role_name,
+          can_create_gym: Boolean(user.can_create_gym),
         },
 
         gym,
@@ -244,7 +272,7 @@ const login = async (req, res, next) => {
 const refreshToken = async (req, res, next) => {
   try {
     const token =
-      req.cookies.refreshToken;
+      req.cookies?.[getRefreshCookieName()];
 
     if (!token) {
       return res.status(401).json({
@@ -274,12 +302,18 @@ const refreshToken = async (req, res, next) => {
         u.full_name,
         u.phone,
         u.role_id,
+        u.gym_id,
         u.is_active,
         u.refresh_token,
-        r.name AS role_name
+        r.name AS role_name,
+        g.is_active AS gym_is_active,
+        COALESCE(g.is_suspended, false) AS gym_is_suspended,
+        g.suspended_reason AS gym_suspended_reason
       FROM users u
       LEFT JOIN roles r
         ON r.id = u.role_id
+      LEFT JOIN gyms g
+        ON g.id = u.gym_id
       WHERE u.id = $1
       LIMIT 1
       `,
@@ -316,6 +350,26 @@ const refreshToken = async (req, res, next) => {
         success: false,
         message: "Your staff account has been deactivated",
       });
+    }
+
+    if (user.role_name !== "system-admin") {
+      if (user.gym_is_suspended) {
+        return res.status(403).json({
+          success: false,
+          code: "GYM_SUSPENDED",
+          message: user.gym_suspended_reason
+            ? `Your gym account has been suspended (${user.gym_suspended_reason}). Please contact support.`
+            : "Your gym account has been suspended. Please contact your system administrator.",
+        });
+      }
+
+      if (user.gym_id && user.gym_is_active === false) {
+        return res.status(403).json({
+          success: false,
+          code: "GYM_INACTIVE",
+          message: "Your gym account is inactive. Please contact your system administrator.",
+        });
+      }
     }
 
     // ----------------------------------------------
@@ -365,13 +419,13 @@ const refreshToken = async (req, res, next) => {
     // ----------------------------------------------
 
     res.cookie(
-      "refreshToken",
+      getRefreshCookieName(),
       newRefreshToken,
       getRefreshCookieOptions()
     );
 
     res.cookie(
-      "accessToken",
+      getAccessCookieName(),
       newAccessToken,
       getAccessCookieOptions()
     );
@@ -408,7 +462,7 @@ const refreshToken = async (req, res, next) => {
 const logout = async (req, res, next) => {
   try {
     const token =
-      req.cookies.refreshToken;
+      req.cookies?.[getRefreshCookieName()];
 
     // ----------------------------------------------
     // Remove refresh token from database
@@ -432,12 +486,12 @@ const logout = async (req, res, next) => {
     // ----------------------------------------------
 
     res.clearCookie(
-      "refreshToken",
+      getRefreshCookieName(),
       getClearCookieOptions()
     );
 
     res.clearCookie(
-      "accessToken",
+      getAccessCookieName(),
       getClearCookieOptions()
     );
 
@@ -478,6 +532,7 @@ const me = async (req, res) => {
         },
         role_name: req.user.role_name,
         roleName: req.user.role_name,
+        can_create_gym: Boolean(req.user.can_create_gym),
       },
     },
   });

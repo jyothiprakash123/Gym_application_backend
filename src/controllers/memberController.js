@@ -3,6 +3,7 @@ const { resolveBranchAccess } = require("../middleware/tenantMiddleware");
 const notificationService = require("../services/notificationService");
 const { sanitizePhone, isValidPhone } = require("../utils/phoneValidation");
 const { buildCreatedAtWhereFragment } = require("../utils/dateUtils");
+const { generateNextInvoiceNumber } = require("../utils/invoiceUtils");
 const {
   expireOverdueMemberships,
   resumeExpiredFreezes,
@@ -20,7 +21,11 @@ const createMember = async (req, res, next) => {
       referredBy,
       dateOfBirth,
       gender,
+      country,
+      state,
+      city,
       address,
+      pincode,
       profilePhotoUrl,
       emergencyContactName,
       emergencyContactPhone,
@@ -225,7 +230,11 @@ const createMember = async (req, res, next) => {
         referred_by,
         date_of_birth,
         gender,
+        country,
+        state,
+        city,
         address,
+        pincode,
         profile_photo_url,
         emergency_contact_name,
         emergency_contact_phone,
@@ -238,7 +247,7 @@ const createMember = async (req, res, next) => {
       )
       VALUES (
         $1, $2, $3, $4, $5, $6,
-        $7, $8, $9, $10, $11, $12, $13, $14
+        $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
       )
       RETURNING
         id,
@@ -247,7 +256,11 @@ const createMember = async (req, res, next) => {
         referred_by,
         date_of_birth,
         gender,
+        country,
+        state,
+        city,
         address,
+        pincode,
         profile_photo_url,
         emergency_contact_name,
         emergency_contact_phone,
@@ -266,7 +279,11 @@ const createMember = async (req, res, next) => {
         referredBy ?? null,
         dateOfBirth ?? null,
         gender ?? null,
+        country ? country.trim() : "India",
+        state ? state.trim() : null,
+        city ? city.trim() : null,
         address ?? null,
+        pincode ? String(pincode).trim() : null,
         profilePhotoUrl ?? null,
         emergencyContactName ?? null,
         cleanEmerPhone ?? null,
@@ -422,10 +439,10 @@ const getMembers = async (req, res, next) => {
     if (search) {
       const searchStr = `%${search}%`;
       const searchCondition = `(m.full_name ILIKE $${countParams.length + 1} OR m.email ILIKE $${countParams.length + 1} OR m.phone ILIKE $${countParams.length + 1})`;
-      
+
       baseQuery += hasWhere ? ` AND ${searchCondition}` : ` WHERE ${searchCondition}`;
       hasWhere = true;
-      
+
       countParams.push(searchStr);
       dataParams.push(searchStr);
     }
@@ -438,17 +455,17 @@ const getMembers = async (req, res, next) => {
       baseQuery += hasWhere ? ` AND m.is_active = false` : ` WHERE m.is_active = false`;
       hasWhere = true;
     } else if (status === 'expiring_soon' || status === 'expiring_7_days') {
-      baseQuery += hasWhere 
+      baseQuery += hasWhere
         ? ` AND active_plan.membership_status = 'active' AND active_plan.expiry_date >= CURRENT_DATE AND active_plan.expiry_date <= CURRENT_DATE + INTERVAL '7 days'`
         : ` WHERE active_plan.membership_status = 'active' AND active_plan.expiry_date >= CURRENT_DATE AND active_plan.expiry_date <= CURRENT_DATE + INTERVAL '7 days'`;
       hasWhere = true;
     } else if (status === 'expired') {
-      baseQuery += hasWhere 
+      baseQuery += hasWhere
         ? ` AND (active_plan.membership_status = 'expired' OR (active_plan.expiry_date IS NOT NULL AND active_plan.expiry_date < CURRENT_DATE))`
         : ` WHERE (active_plan.membership_status = 'expired' OR (active_plan.expiry_date IS NOT NULL AND active_plan.expiry_date < CURRENT_DATE))`;
       hasWhere = true;
     } else if (status === 'on_hold') {
-      baseQuery += hasWhere 
+      baseQuery += hasWhere
         ? ` AND active_plan.membership_status = 'on_hold'`
         : ` WHERE active_plan.membership_status = 'on_hold'`;
       hasWhere = true;
@@ -511,7 +528,11 @@ const getMembers = async (req, res, next) => {
         m.referred_by,
         m.date_of_birth,
         m.gender,
+        m.country,
+        m.state,
+        m.city,
         m.address,
+        m.pincode,
         m.profile_photo_url,
         m.emergency_contact_name,
         m.emergency_contact_phone,
@@ -656,17 +677,17 @@ const exportMembers = async (req, res, next) => {
       baseQuery += hasWhere ? ` AND m.is_active = false` : ` WHERE m.is_active = false`;
       hasWhere = true;
     } else if (status === 'expiring_soon' || status === 'expiring_7_days') {
-      baseQuery += hasWhere 
+      baseQuery += hasWhere
         ? ` AND active_plan.membership_status = 'active' AND active_plan.expiry_date >= CURRENT_DATE AND active_plan.expiry_date <= CURRENT_DATE + INTERVAL '7 days'`
         : ` WHERE active_plan.membership_status = 'active' AND active_plan.expiry_date >= CURRENT_DATE AND active_plan.expiry_date <= CURRENT_DATE + INTERVAL '7 days'`;
       hasWhere = true;
     } else if (status === 'expired') {
-      baseQuery += hasWhere 
+      baseQuery += hasWhere
         ? ` AND (active_plan.membership_status = 'expired' OR (active_plan.expiry_date IS NOT NULL AND active_plan.expiry_date < CURRENT_DATE))`
         : ` WHERE (active_plan.membership_status = 'expired' OR (active_plan.expiry_date IS NOT NULL AND active_plan.expiry_date < CURRENT_DATE))`;
       hasWhere = true;
     } else if (status === 'on_hold') {
-      baseQuery += hasWhere 
+      baseQuery += hasWhere
         ? ` AND active_plan.membership_status = 'on_hold'`
         : ` WHERE active_plan.membership_status = 'on_hold'`;
       hasWhere = true;
@@ -713,12 +734,12 @@ const exportMembers = async (req, res, next) => {
     const csvRows = [headers.join(",")];
 
     members.forEach((m, index) => {
-      const planLabel = m.membership_status === 'on_hold' 
-        ? `${m.plan_name || 'Plan'} (On Hold)` 
+      const planLabel = m.membership_status === 'on_hold'
+        ? `${m.plan_name || 'Plan'} (On Hold)`
         : (m.plan_name || 'No plan');
 
-      const statusLabel = m.membership_status === 'on_hold' 
-        ? "On Hold" 
+      const statusLabel = m.membership_status === 'on_hold'
+        ? "On Hold"
         : (m.is_active ? "Active" : "Inactive");
 
       const row = [
@@ -736,7 +757,7 @@ const exportMembers = async (req, res, next) => {
     });
 
     const csvContent = csvRows.join("\n");
-    
+
     res.setHeader("Content-Type", "text/csv");
     res.setHeader("Content-Disposition", `attachment; filename=Members_Export_${new Date().toISOString().split('T')[0]}.csv`);
     return res.send(csvContent);
@@ -785,6 +806,251 @@ const parseDateSafe = (val) => {
   }
 
   return null;
+};
+
+const ALLOWED_GENDERS = new Map([
+  ["male", "Male"],
+  ["female", "Female"],
+  ["other", "Other"],
+]);
+
+/**
+ * Validate and normalize a single imported member row against the member schema.
+ * Returns `{ value }` on success or `{ error, name, phone }` on validation failure.
+ */
+const validateImportMemberRow = (row) => {
+  if (!row || typeof row !== "object" || Array.isArray(row)) {
+    return { error: "Invalid row format: expected a member object", name: "Unknown", phone: "" };
+  }
+
+  const rawFullName = row.fullName !== undefined ? row.fullName : row.name;
+  if (rawFullName !== undefined && rawFullName !== null && typeof rawFullName !== "string") {
+    return { error: "Full name must be a text string", name: "Unknown", phone: "" };
+  }
+  const fullName = (rawFullName || "").trim();
+
+  const rawPhone = row.phone !== undefined ? row.phone : row.contact;
+  if (
+    rawPhone !== undefined &&
+    rawPhone !== null &&
+    typeof rawPhone !== "string" &&
+    typeof rawPhone !== "number"
+  ) {
+    return { error: "Phone must be a string or number", name: fullName || "Unknown", phone: "" };
+  }
+  const rawPhoneStr = rawPhone !== undefined && rawPhone !== null ? String(rawPhone) : "";
+  const cleanPhone = sanitizePhone(rawPhoneStr);
+
+  if (!fullName) {
+    return { error: "Full name is required", name: "Unknown", phone: rawPhoneStr };
+  }
+
+  if (!cleanPhone || cleanPhone.length !== 10) {
+    return { error: "Phone number must be exactly 10 digits", name: fullName, phone: rawPhoneStr };
+  }
+  if (!isValidPhone(cleanPhone)) {
+    return {
+      error: "Phone number must be a valid 10-digit mobile number starting with 6, 7, 8, or 9",
+      name: fullName,
+      phone: rawPhoneStr,
+    };
+  }
+
+  // Email (optional)
+  if (row.email !== undefined && row.email !== null && typeof row.email !== "string") {
+    return { error: "Email must be a text string", name: fullName, phone: cleanPhone };
+  }
+  const email = (row.email || "").trim().toLowerCase() || null;
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { error: `Invalid email address: ${email}`, name: fullName, phone: cleanPhone };
+  }
+
+  // Gender (optional: Male, Female, Other)
+  if (row.gender !== undefined && row.gender !== null && typeof row.gender !== "string") {
+    return { error: "Gender must be a text string", name: fullName, phone: cleanPhone };
+  }
+  const rawGender = (row.gender || "").trim();
+  let gender = null;
+  if (rawGender) {
+    gender = ALLOWED_GENDERS.get(rawGender.toLowerCase()) || null;
+    if (!gender) {
+      return {
+        error: `Invalid gender "${rawGender}": must be Male, Female, or Other`,
+        name: fullName,
+        phone: cleanPhone,
+      };
+    }
+  }
+
+  // Date of Birth (optional, valid date, not in the future)
+  const rawDob = row.dateOfBirth !== undefined ? row.dateOfBirth : row.dob;
+  if (rawDob !== undefined && rawDob !== null && typeof rawDob !== "string") {
+    return { error: "Date of birth must be a date string (YYYY-MM-DD)", name: fullName, phone: cleanPhone };
+  }
+  const rawDobStr = (rawDob || "").trim();
+  let dateOfBirth = null;
+  if (rawDobStr) {
+    dateOfBirth = parseDateSafe(rawDobStr);
+    if (!dateOfBirth) {
+      return {
+        error: `Invalid date of birth format "${rawDobStr}" (expected YYYY-MM-DD)`,
+        name: fullName,
+        phone: cleanPhone,
+      };
+    }
+    const dob = new Date(dateOfBirth);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (isNaN(dob.getTime()) || dob > today) {
+      return { error: "Date of birth cannot be in the future", name: fullName, phone: cleanPhone };
+    }
+  }
+
+  // Join Date (optional, valid date, defaults to today)
+  if (row.joinDate !== undefined && row.joinDate !== null && typeof row.joinDate !== "string") {
+    return { error: "Join date must be a date string (YYYY-MM-DD)", name: fullName, phone: cleanPhone };
+  }
+  const rawJoinStr = (row.joinDate || "").trim();
+  let joinDate = new Date().toISOString().split("T")[0];
+  if (rawJoinStr) {
+    const parsedJoin = parseDateSafe(rawJoinStr);
+    if (!parsedJoin || isNaN(new Date(parsedJoin).getTime())) {
+      return {
+        error: `Invalid join date format "${rawJoinStr}" (expected YYYY-MM-DD)`,
+        name: fullName,
+        phone: cleanPhone,
+      };
+    }
+    joinDate = parsedJoin;
+  }
+
+  // Optional text fields: country, state, city, address, emergencyContactName, healthNotes
+  const textFields = [
+    ["country", row.country],
+    ["state", row.state],
+    ["city", row.city],
+    ["address", row.address],
+    ["emergencyContactName", row.emergencyContactName],
+    ["healthNotes", row.healthNotes],
+  ];
+  for (const [fieldName, fieldVal] of textFields) {
+    if (fieldVal !== undefined && fieldVal !== null && typeof fieldVal !== "string") {
+      return { error: `${fieldName} must be a text string`, name: fullName, phone: cleanPhone };
+    }
+  }
+  const country = (row.country || "").trim() || null;
+  const state = (row.state || "").trim() || null;
+  const city = (row.city || "").trim() || null;
+  const address = (row.address || "").trim() || null;
+  const emergencyContactName = (row.emergencyContactName || "").trim() || null;
+  const healthNotes = (row.healthNotes || "").trim() || null;
+
+  // Pincode (optional, 6-digit numeric)
+  if (
+    row.pincode !== undefined &&
+    row.pincode !== null &&
+    typeof row.pincode !== "string" &&
+    typeof row.pincode !== "number"
+  ) {
+    return { error: "Pincode must be a 6-digit number", name: fullName, phone: cleanPhone };
+  }
+  const rawPincode = row.pincode !== undefined && row.pincode !== null ? String(row.pincode).trim() : "";
+  let pincode = null;
+  if (rawPincode) {
+    if (!/^\d{6}$/.test(rawPincode)) {
+      return {
+        error: `Invalid pincode "${rawPincode}": must be a 6-digit number`,
+        name: fullName,
+        phone: cleanPhone,
+      };
+    }
+    pincode = rawPincode;
+  }
+
+  // Profile Photo URL (optional)
+  if (row.profilePhotoUrl !== undefined && row.profilePhotoUrl !== null && typeof row.profilePhotoUrl !== "string") {
+    return { error: "Profile photo URL must be a text string", name: fullName, phone: cleanPhone };
+  }
+  const rawPhotoUrl = (row.profilePhotoUrl || "").trim();
+  let profilePhotoUrl = null;
+  if (rawPhotoUrl) {
+    if (!/^(https?:\/\/.+|\/.+)/i.test(rawPhotoUrl)) {
+      return {
+        error: "Profile photo URL must be a valid http(s) URL or relative path",
+        name: fullName,
+        phone: cleanPhone,
+      };
+    }
+    profilePhotoUrl = rawPhotoUrl;
+  }
+
+  // Emergency Contact Phone (optional, 10-digit mobile)
+  if (
+    row.emergencyContactPhone !== undefined &&
+    row.emergencyContactPhone !== null &&
+    typeof row.emergencyContactPhone !== "string" &&
+    typeof row.emergencyContactPhone !== "number"
+  ) {
+    return { error: "Emergency contact phone must be a string or number", name: fullName, phone: cleanPhone };
+  }
+  const rawEmerPhone =
+    row.emergencyContactPhone !== undefined && row.emergencyContactPhone !== null
+      ? String(row.emergencyContactPhone).trim()
+      : "";
+  let emergencyContactPhone = null;
+  if (rawEmerPhone) {
+    emergencyContactPhone = sanitizePhone(rawEmerPhone);
+    if (!emergencyContactPhone || emergencyContactPhone.length !== 10) {
+      return {
+        error: "Emergency contact phone must be exactly 10 digits",
+        name: fullName,
+        phone: cleanPhone,
+      };
+    }
+    if (!isValidPhone(emergencyContactPhone)) {
+      return {
+        error: "Emergency contact phone must be a valid 10-digit mobile number starting with 6, 7, 8, or 9",
+        name: fullName,
+        phone: cleanPhone,
+      };
+    }
+  }
+
+  // Status (optional: Active / Inactive)
+  let isActive = true;
+  if (row.status !== undefined && row.status !== null && String(row.status).trim() !== "") {
+    const statusNorm = String(row.status).trim().toLowerCase();
+    if (statusNorm !== "active" && statusNorm !== "inactive") {
+      return {
+        error: `Invalid status "${row.status}": must be Active or Inactive`,
+        name: fullName,
+        phone: cleanPhone,
+      };
+    }
+    isActive = statusNorm === "active";
+  }
+
+  return {
+    value: {
+      fullName,
+      cleanPhone,
+      email,
+      gender,
+      dateOfBirth,
+      country,
+      state,
+      city,
+      address,
+      pincode,
+      profilePhotoUrl,
+      emergencyContactName,
+      emergencyContactPhone,
+      healthNotes,
+      joinDate,
+      isActive,
+      branchName: typeof row.branchName === "string" ? row.branchName : "",
+    },
+  };
 };
 
 const importMembers = async (req, res, next) => {
@@ -857,109 +1123,42 @@ const importMembers = async (req, res, next) => {
 
     for (let i = 0; i < members.length; i++) {
       const row = members[i];
-      const rowNum = row.rowNumber || (i + 1);
-      const fullName = (row.fullName || row.name || "").trim();
-      const rawPhone = row.phone || row.contact || "";
-      const cleanPhone = sanitizePhone(rawPhone);
-      const email = (row.email || "").trim().toLowerCase() || null;
-      const gender = (row.gender || "").trim() || null;
-      const dateOfBirth = parseDateSafe(row.dateOfBirth || row.dob);
-      const address = (row.address || "").trim() || null;
-      const emergencyContactName = (row.emergencyContactName || "").trim() || null;
-      const emergencyContactPhone = row.emergencyContactPhone ? sanitizePhone(row.emergencyContactPhone) : null;
-      const healthNotes = (row.healthNotes || "").trim() || null;
-      const joinDate = parseDateSafe(row.joinDate) || new Date().toISOString().split("T")[0];
-      const isActive = row.status !== undefined 
-        ? String(row.status).trim().toLowerCase() !== "inactive" 
-        : true;
-
-      // Validate full name
-      if (!fullName) {
+      const rowNum = row?.rowNumber || (i + 1);
+      const validated = validateImportMemberRow(row);
+      if (validated.error) {
         skipped.push({
           row: rowNum,
-          name: "Unknown",
-          phone: rawPhone,
-          reason: "Full name is required",
+          name: validated.name,
+          phone: validated.phone,
+          reason: validated.error,
         });
         continue;
       }
 
-      // Validate phone
-      if (!cleanPhone || cleanPhone.length !== 10) {
-        skipped.push({
-          row: rowNum,
-          name: fullName,
-          phone: rawPhone,
-          reason: "Phone number must be exactly 10 digits",
-        });
-        continue;
-      }
-      if (!isValidPhone(cleanPhone)) {
-        skipped.push({
-          row: rowNum,
-          name: fullName,
-          phone: rawPhone,
-          reason: "Phone number must be a valid 10-digit mobile number starting with 6, 7, 8, or 9",
-        });
-        continue;
-      }
-
-      // Validate emergency contact phone if provided
-      if (emergencyContactPhone) {
-        if (emergencyContactPhone.length !== 10) {
-          skipped.push({
-            row: rowNum,
-            name: fullName,
-            phone: cleanPhone,
-            reason: "Emergency contact phone must be exactly 10 digits",
-          });
-          continue;
-        }
-        if (!isValidPhone(emergencyContactPhone)) {
-          skipped.push({
-            row: rowNum,
-            name: fullName,
-            phone: cleanPhone,
-            reason: "Emergency contact phone must be a valid 10-digit mobile number starting with 6, 7, 8, or 9",
-          });
-          continue;
-        }
-      }
-
-      // Validate email
-      if (email) {
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!emailRegex.test(email)) {
-          skipped.push({
-            row: rowNum,
-            name: fullName,
-            phone: cleanPhone,
-            reason: `Invalid email address: ${email}`,
-          });
-          continue;
-        }
-      }
-
-      // Validate date of birth
-      if (dateOfBirth) {
-        const dob = new Date(dateOfBirth);
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        if (isNaN(dob.getTime()) || dob > today) {
-          skipped.push({
-            row: rowNum,
-            name: fullName,
-            phone: cleanPhone,
-            reason: "Date of birth cannot be in the future",
-          });
-          continue;
-        }
-      }
+      const {
+        fullName,
+        cleanPhone,
+        email,
+        gender,
+        dateOfBirth,
+        country,
+        state,
+        city,
+        address,
+        pincode,
+        profilePhotoUrl,
+        emergencyContactName,
+        emergencyContactPhone,
+        healthNotes,
+        joinDate,
+        isActive,
+        branchName,
+      } = validated.value;
 
       // Determine target branch
       let targetBranch = defaultBranch;
-      if (row.branchName) {
-        const matched = branchMapByName.get(row.branchName.trim().toLowerCase());
+      if (branchName) {
+        const matched = branchMapByName.get(branchName.trim().toLowerCase());
         if (matched) {
           targetBranch = matched;
         }
@@ -1028,14 +1227,19 @@ const importMembers = async (req, res, next) => {
           phone,
           gender,
           date_of_birth,
+          country,
+          state,
+          city,
           address,
+          pincode,
+          profile_photo_url,
           emergency_contact_name,
           emergency_contact_phone,
           health_notes,
           join_date,
           is_active
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
         )
         RETURNING id, full_name, phone, email, branch_id
         `,
@@ -1046,7 +1250,12 @@ const importMembers = async (req, res, next) => {
           cleanPhone,
           gender,
           dateOfBirth,
+          country,
+          state,
+          city,
           address,
+          pincode,
+          profilePhotoUrl,
           emergencyContactName,
           emergencyContactPhone,
           healthNotes,
@@ -1111,7 +1320,11 @@ const getMemberById = async (req, res, next) => {
         m.referred_by,
         m.date_of_birth,
         m.gender,
+        m.country,
+        m.state,
+        m.city,
         m.address,
+        m.pincode,
         m.profile_photo_url,
         m.emergency_contact_name,
         m.emergency_contact_phone,
@@ -1259,7 +1472,11 @@ const updateMember = async (req, res, next) => {
       referredBy,
       dateOfBirth,
       gender,
+      country,
+      state,
+      city,
       address,
+      pincode,
       profilePhotoUrl,
       emergencyContactName,
       emergencyContactPhone,
@@ -1445,8 +1662,12 @@ const updateMember = async (req, res, next) => {
         referred_by = COALESCE($2::uuid, referred_by),
         date_of_birth = COALESCE($3::date, date_of_birth),
         gender = COALESCE($4::text, gender),
-        address = COALESCE($5::text, address),
-        profile_photo_url = COALESCE($6::text, profile_photo_url),
+        country = COALESCE($16::text, country),
+        state = CASE WHEN $17::text = '' THEN NULL ELSE COALESCE($17::text, state) END,
+        city = CASE WHEN $18::text = '' THEN NULL ELSE COALESCE($18::text, city) END,
+        address = CASE WHEN $5::text = '' THEN NULL ELSE COALESCE($5::text, address) END,
+        pincode = CASE WHEN $19::text = '' THEN NULL ELSE COALESCE($19::text, pincode) END,
+        profile_photo_url = CASE WHEN $6::text = '' THEN NULL ELSE COALESCE($6::text, profile_photo_url) END,
         emergency_contact_name = COALESCE($7::text, emergency_contact_name),
         emergency_contact_phone = COALESCE($8::text, emergency_contact_phone),
         full_name = COALESCE($9::text, full_name),
@@ -1464,7 +1685,11 @@ const updateMember = async (req, res, next) => {
         referred_by,
         date_of_birth,
         gender,
+        country,
+        state,
+        city,
         address,
+        pincode,
         profile_photo_url,
         emergency_contact_name,
         emergency_contact_phone,
@@ -1482,7 +1707,7 @@ const updateMember = async (req, res, next) => {
         referredBy ?? null,
         dateOfBirth ?? null,
         gender ?? null,
-        address ?? null,
+        typeof address === "string" ? address.trim() : null,
         profilePhotoUrl ?? null,
         emergencyContactName ?? null,
         emergencyContactPhone !== undefined ? (cleanEmerPhone ?? null) : null,
@@ -1493,6 +1718,10 @@ const updateMember = async (req, res, next) => {
         joinDate ?? null,
         isActive ?? null,
         id,
+        typeof country === "string" ? country.trim() || null : null,
+        typeof state === "string" ? state.trim() : null,
+        typeof city === "string" ? city.trim() : null,
+        typeof pincode === "string" ? pincode.trim() : null,
       ]
     );
 
@@ -1523,7 +1752,7 @@ const updateMember = async (req, res, next) => {
           updatedMember.user_id,
         ]
       );
-    } else if (originalEmail) {
+    } else if (originalEmail && memberResult.rows[0].gym_id) {
       await pool.query(
         `
         UPDATE users
@@ -1533,7 +1762,9 @@ const updateMember = async (req, res, next) => {
           phone = COALESCE($3::text, phone),
           is_active = COALESCE($4::boolean, is_active),
           updated_at = NOW()
-        WHERE email = $5::text
+        WHERE LOWER(email) = LOWER($5::text)
+          AND gym_id = $6::uuid
+          AND role_id IN (SELECT id FROM roles WHERE LOWER(name) = 'member')
         `,
         [
           email?.trim().toLowerCase() || null,
@@ -1541,6 +1772,7 @@ const updateMember = async (req, res, next) => {
           phone?.trim() || null,
           isActive ?? null,
           originalEmail,
+          memberResult.rows[0].gym_id,
         ]
       );
     }
@@ -1950,6 +2182,7 @@ const holdMemberFees = async (req, res, next) => {
     );
 
     let paymentRecord = null;
+    let invoiceRecord = null;
     if (feeToCharge > 0) {
       const payRes = await client.query(
         `
@@ -1982,9 +2215,55 @@ const holdMemberFees = async (req, res, next) => {
         ]
       );
       paymentRecord = payRes.rows[0];
+
+      const { invoiceNumber } = await generateNextInvoiceNumber(client, memberBranch.gym_id);
+      const invRes = await client.query(
+        `
+        INSERT INTO invoices (
+          invoice_number,
+          payment_id,
+          gym_id,
+          branch_id,
+          member_id,
+          plan_name,
+          amount,
+          subtotal,
+          total,
+          taxable_amount,
+          gst_rate,
+          gst_type,
+          cgst_amount,
+          sgst_amount,
+          igst_amount,
+          total_tax,
+          gstin,
+          payment_mode,
+          status,
+          issued_date,
+          issued_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, 'intra', 0, 0, 0, 0, NULL, $11, 'paid', CURRENT_DATE, NOW())
+        RETURNING *
+        `,
+        [
+          invoiceNumber,
+          paymentRecord.id,
+          memberBranch.gym_id,
+          memberBranch.branch_id,
+          memberId,
+          "Membership Freeze Fee",
+          feeToCharge,
+          feeToCharge,
+          feeToCharge,
+          feeToCharge,
+          paymentMode || "Cash",
+        ]
+      );
+      invoiceRecord = invRes.rows[0];
     }
 
     try {
+      await client.query("SAVEPOINT audit_log_sp");
       await client.query(
         `
         INSERT INTO audit_logs (user_id, action, table_name, record_id, old_values, new_values)
@@ -2006,8 +2285,9 @@ const holdMemberFees = async (req, res, next) => {
           }),
         ]
       );
+      await client.query("RELEASE SAVEPOINT audit_log_sp");
     } catch (auditErr) {
-      // Ignore if audit logging fails
+      await client.query("ROLLBACK TO SAVEPOINT audit_log_sp").catch(() => {});
     }
 
     await client.query("COMMIT");
@@ -2023,6 +2303,7 @@ const holdMemberFees = async (req, res, next) => {
         daysHeld: daysToHold,
         freezeFee: feeToCharge,
         payment: paymentRecord,
+        invoice: invoiceRecord,
       },
     });
   } catch (err) {
@@ -2147,6 +2428,7 @@ const resumeMemberFees = async (req, res, next) => {
     );
 
     try {
+      await client.query("SAVEPOINT audit_log_sp");
       await client.query(
         `
         INSERT INTO audit_logs (user_id, action, table_name, record_id, old_values, new_values)
@@ -2166,8 +2448,9 @@ const resumeMemberFees = async (req, res, next) => {
           }),
         ]
       );
+      await client.query("RELEASE SAVEPOINT audit_log_sp");
     } catch (auditErr) {
-      // Ignore
+      await client.query("ROLLBACK TO SAVEPOINT audit_log_sp").catch(() => {});
     }
 
     await client.query("COMMIT");
