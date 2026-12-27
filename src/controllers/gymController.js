@@ -1,11 +1,14 @@
+const bcrypt = require("bcryptjs");
 const pool = require("../config/db");
 const { resolvePlanLimits } = require("../utils/planLimits");
+const { validatePasswordStrength } = require("../utils/passwordPolicy");
 
 // ======================================================
 // CREATE GYM
 // ======================================================
 
 const createGym = async (req, res, next) => {
+  let client;
   try {
     const {
       name,
@@ -18,13 +21,16 @@ const createGym = async (req, res, next) => {
       country,
       pincode,
       billingPlanId,
+      createUser = false,
+      useGymContactForUser = false,
+      user: userInput = {},
     } = req.body;
 
     // --------------------------------------------------
-    // 1. Validate
+    // 1. Validate Gym Fields
     // --------------------------------------------------
 
-    if (!name) {
+    if (!name || !String(name).trim()) {
       return res.status(400).json({
         success: false,
         message: "Gym name is required",
@@ -44,6 +50,9 @@ const createGym = async (req, res, next) => {
         message: "Gym phone number is required",
       });
     }
+
+    const normalizedGymEmail = String(email).trim().toLowerCase();
+    const normalizedGymPhone = String(phone).trim();
 
     // --------------------------------------------------
     // 2. Only System Admin or permitted Super Admin
@@ -65,6 +74,130 @@ const createGym = async (req, res, next) => {
         code: "GYM_CREATION_NOT_PERMITTED",
         message: "You do not have permission to create gyms. Contact System Admin to grant Gym Creation permission.",
       });
+    }
+
+    // --------------------------------------------------
+    // 2b. Validate Optional Associated User Fields
+    // --------------------------------------------------
+
+    const shouldCreateUser = Boolean(createUser);
+    const shouldUseGymContact = Boolean(
+      useGymContactForUser || userInput?.useGymContactForUser
+    );
+
+    let userToCreate = null;
+    if (shouldCreateUser) {
+      const resolvedFullName = userInput?.fullName
+        ? String(userInput.fullName).trim()
+        : "";
+      const resolvedUserEmail = shouldUseGymContact
+        ? normalizedGymEmail
+        : userInput?.email
+        ? String(userInput.email).trim().toLowerCase()
+        : "";
+      const resolvedUserPhone = shouldUseGymContact
+        ? normalizedGymPhone
+        : userInput?.phone
+        ? String(userInput.phone).trim()
+        : "";
+      const resolvedPassword = userInput?.password
+        ? String(userInput.password)
+        : "";
+      const requestedRoleId = userInput?.roleId || userInput?.role_id || null;
+
+      if (!resolvedFullName) {
+        return res.status(400).json({
+          success: false,
+          message: "User full name is required when creating an associated user",
+        });
+      }
+
+      if (!resolvedUserEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedUserEmail)) {
+        return res.status(400).json({
+          success: false,
+          message: "A valid user email is required",
+        });
+      }
+
+      if (resolvedUserPhone) {
+        const cleanUserPhone = resolvedUserPhone.replace(/\D/g, "");
+        if (cleanUserPhone.length < 10 || cleanUserPhone.length > 15) {
+          return res.status(400).json({
+            success: false,
+            message: "User phone number must be between 10 and 15 digits",
+          });
+        }
+      }
+
+      const passCheck = validatePasswordStrength(resolvedPassword);
+      if (!passCheck.isValid) {
+        return res.status(400).json({
+          success: false,
+          message: passCheck.error,
+        });
+      }
+
+      let roleRow = null;
+      if (requestedRoleId && String(requestedRoleId).trim() !== "") {
+        const roleRes = await pool.query(
+          `SELECT id, name FROM roles WHERE id = $1::uuid LIMIT 1`,
+          [String(requestedRoleId).trim()]
+        );
+        roleRow = roleRes.rows[0] || null;
+        if (!roleRow) {
+          return res.status(400).json({
+            success: false,
+            message: "Selected user role does not exist",
+          });
+        }
+      } else {
+        const defaultRoleRes = await pool.query(
+          `SELECT id, name FROM roles WHERE name = 'super-admin' LIMIT 1`
+        );
+        roleRow = defaultRoleRes.rows[0] || null;
+        if (!roleRow) {
+          return res.status(500).json({
+            success: false,
+            message: "Default role 'super-admin' was not found",
+          });
+        }
+      }
+
+      const targetRoleName = roleRow.name?.toLowerCase();
+      if (targetRoleName === "system-admin") {
+        return res.status(403).json({
+          success: false,
+          message: "Creating a user with the System Admin role is not allowed",
+        });
+      }
+
+      const existingUserRes = await pool.query(
+        `SELECT id FROM users WHERE LOWER(email) = $1 LIMIT 1`,
+        [resolvedUserEmail]
+      );
+      if (existingUserRes.rows.length > 0) {
+        return res.status(409).json({
+          success: false,
+          message: `A user with email "${resolvedUserEmail}" already exists`,
+        });
+      }
+
+      const canCreateGymFlag =
+        isSystemAdmin && targetRoleName === "super-admin"
+          ? Boolean(userInput?.canCreateGym ?? userInput?.can_create_gym)
+          : false;
+
+      const salt = await bcrypt.genSalt(10);
+      const hashedPassword = await bcrypt.hash(resolvedPassword, salt);
+
+      userToCreate = {
+        fullName: resolvedFullName,
+        email: resolvedUserEmail,
+        phone: resolvedUserPhone || null,
+        passwordHash: hashedPassword,
+        roleId: roleRow.id,
+        canCreateGym: canCreateGymFlag,
+      };
     }
 
     let resolvedBillingPlanId = billingPlanId || null;
@@ -107,10 +240,13 @@ const createGym = async (req, res, next) => {
     }
 
     // --------------------------------------------------
-    // 3. Create gym
+    // 3. Create gym, default branch, and optional user atomically
     // --------------------------------------------------
 
-    const result = await pool.query(
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    const result = await client.query(
       `
       INSERT INTO gyms (
         owner_id,
@@ -153,8 +289,8 @@ const createGym = async (req, res, next) => {
         req.user.id,
         name.trim(),
         logoUrl || null,
-        email ? email.trim().toLowerCase() : null,
-        phone || null,
+        normalizedGymEmail,
+        normalizedGymPhone,
         address ? address.trim() : null,
         city || null,
         state || null,
@@ -165,11 +301,11 @@ const createGym = async (req, res, next) => {
       ]
     );
 
-    const createdGym = result.rows[0];
+    let createdGym = result.rows[0];
 
     // Automatically provision a default "Main Branch" so single-location / Starter gyms
     // can immediately add plans, members, payments, and attendance.
-    const defaultBranchRes = await pool.query(
+    const defaultBranchRes = await client.query(
       `
       INSERT INTO branches (
         gym_id,
@@ -185,23 +321,85 @@ const createGym = async (req, res, next) => {
       `,
       [
         createdGym.id,
-        phone || null,
-        email ? email.trim().toLowerCase() : null,
+        normalizedGymPhone,
+        normalizedGymEmail,
         city || null,
         req.user.id,
       ]
     );
 
+    const defaultBranch = defaultBranchRes.rows[0];
+    let createdUser = null;
+
+    if (userToCreate) {
+      const userRes = await client.query(
+        `
+        INSERT INTO users (
+          email,
+          password_hash,
+          full_name,
+          phone,
+          role_id,
+          gym_id,
+          branch_id,
+          can_create_gym,
+          is_active
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true)
+        RETURNING id, email, full_name, phone, role_id, gym_id, branch_id, can_create_gym, is_active, created_at
+        `,
+        [
+          userToCreate.email,
+          userToCreate.passwordHash,
+          userToCreate.fullName,
+          userToCreate.phone,
+          userToCreate.roleId,
+          createdGym.id,
+          defaultBranch.id,
+          userToCreate.canCreateGym,
+        ]
+      );
+      createdUser = userRes.rows[0];
+
+      // When System Admin creates a gym with an associated user, assign that user as gym owner & branch manager.
+      // When Super Admin creates an additional gym, retain Super Admin as owner_id so they keep visibility.
+      if (isSystemAdmin) {
+        const updatedGymRes = await client.query(
+          `UPDATE gyms SET owner_id = $1 WHERE id = $2 RETURNING owner_id`,
+          [createdUser.id, createdGym.id]
+        );
+        if (updatedGymRes.rows[0]) {
+          createdGym = { ...createdGym, owner_id: updatedGymRes.rows[0].owner_id };
+        }
+        await client.query(
+          `UPDATE branches SET manager_id = $1 WHERE id = $2`,
+          [createdUser.id, defaultBranch.id]
+        );
+      }
+    }
+
+    await client.query("COMMIT");
+
     return res.status(201).json({
       success: true,
-      message: "Gym created successfully",
+      message: createdUser
+        ? "Gym and associated user created successfully"
+        : "Gym created successfully",
       data: {
         gym: createdGym,
-        defaultBranch: defaultBranchRes.rows[0],
+        defaultBranch,
+        ...(createdUser ? { user: createdUser } : {}),
       },
     });
   } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
     next(error);
+  } finally {
+    if (client) {
+      client.release();
+    }
   }
 };
 
