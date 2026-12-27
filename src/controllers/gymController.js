@@ -21,6 +21,7 @@ const createGym = async (req, res, next) => {
       country,
       pincode,
       billingPlanId,
+      billingCycle,
       createUser = false,
       useGymContactForUser = false,
       user: userInput = {},
@@ -243,6 +244,11 @@ const createGym = async (req, res, next) => {
     // 3. Create gym, default branch, and optional user atomically
     // --------------------------------------------------
 
+    const resolvedBillingCycle =
+      String(billingCycle || "").toLowerCase() === "yearly"
+        ? "yearly"
+        : "monthly";
+
     client = await pool.connect();
     await client.query("BEGIN");
 
@@ -260,11 +266,12 @@ const createGym = async (req, res, next) => {
         country,
         pincode,
         billing_plan_id,
+        billing_cycle,
         created_by
       )
       VALUES (
         $1, $2, $3, $4,
-        $5, $6, $7, $8, $9, $10, $11, $12
+        $5, $6, $7, $8, $9, $10, $11, $12, $13
       )
       RETURNING
         id,
@@ -279,6 +286,7 @@ const createGym = async (req, res, next) => {
         country,
         pincode,
         billing_plan_id,
+        billing_cycle,
         created_by,
         is_active,
         COALESCE(is_suspended, false) AS is_suspended,
@@ -297,6 +305,7 @@ const createGym = async (req, res, next) => {
         country || null,
         pincode ? String(pincode).trim() : null,
         resolvedBillingPlanId,
+        resolvedBillingCycle,
         req.user.id,
       ]
     );
@@ -927,7 +936,7 @@ const hardDeleteGym = async (req, res, next) => {
 const getBillingPlans = async (req, res, next) => {
   try {
     const result = await pool.query(
-      `SELECT id, name, price_monthly, max_gyms, max_branches, max_members FROM billing_plans ORDER BY created_at ASC`
+      `SELECT id, name, price_monthly, price_yearly, max_gyms, max_branches, max_members, order_by FROM billing_plans ORDER BY COALESCE(order_by, 0) ASC, price_monthly ASC, created_at ASC`
     );
     return res.status(200).json({
       success: true,
