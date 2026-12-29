@@ -2,6 +2,7 @@ const pool = require("../config/db");
 const { resolveBranchAccess, canUserAccessBranch } = require("../middleware/tenantMiddleware");
 const { appendCreatedAtDateFilter } = require("../utils/dateUtils");
 const { resolvePlanLimits } = require("../utils/planLimits");
+const notificationService = require("../services/notificationService");
 
 const checkActiveBranchLimit = async (gymId) => {
   const planRes = await pool.query(
@@ -239,11 +240,42 @@ const createBranch = async (req, res, next) => {
       ]
     );
 
+    const createdBranch = branchResult.rows[0];
+
+    try {
+      const recipients = new Map();
+      if (createdBranch.email) {
+        recipients.set(createdBranch.email, null);
+      }
+      if (managerId) {
+        const mgrRes = await pool.query(
+          `SELECT email, full_name FROM users WHERE id = $1 LIMIT 1`,
+          [managerId]
+        );
+        const mgr = mgrRes.rows[0];
+        if (mgr?.email) {
+          recipients.set(mgr.email.trim().toLowerCase(), mgr.full_name || null);
+        }
+      }
+
+      for (const [recipientEmail, recipientName] of recipients.entries()) {
+        await notificationService.sendBranchCreated({
+          gymId: effectiveGymId,
+          email: recipientEmail,
+          branchName: createdBranch.name,
+          gymName: gymResult.rows[0]?.name || "FlexAura",
+          recipientName,
+        });
+      }
+    } catch (mailErr) {
+      console.error("[createBranch] Non-blocking email notification error:", mailErr.message);
+    }
+
     return res.status(201).json({
       success: true,
       message: "Branch created successfully",
       data: {
-        branch: branchResult.rows[0],
+        branch: createdBranch,
       },
     });
   } catch (error) {

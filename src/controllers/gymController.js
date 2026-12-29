@@ -2,6 +2,7 @@ const bcrypt = require("bcryptjs");
 const pool = require("../config/db");
 const { resolvePlanLimits } = require("../utils/planLimits");
 const { validatePasswordStrength } = require("../utils/passwordPolicy");
+const notificationService = require("../services/notificationService");
 
 // ======================================================
 // CREATE GYM
@@ -388,6 +389,36 @@ const createGym = async (req, res, next) => {
     }
 
     await client.query("COMMIT");
+
+    try {
+      if (createdUser) {
+        await notificationService.sendGymOnboardingCredentials({
+          gymId: createdGym.id,
+          email: createdUser.email,
+          fullName: createdUser.full_name,
+          gymName: createdGym.name,
+          branchName: defaultBranch.name,
+          temporaryPassword: userInput?.password || "",
+        });
+        if (createdGym.email && createdGym.email !== createdUser.email) {
+          await notificationService.sendGymCreated({
+            gymId: createdGym.id,
+            email: createdGym.email,
+            gymName: createdGym.name,
+            branchName: defaultBranch.name,
+          });
+        }
+      } else if (createdGym.email) {
+        await notificationService.sendGymCreated({
+          gymId: createdGym.id,
+          email: createdGym.email,
+          gymName: createdGym.name,
+          branchName: defaultBranch.name,
+        });
+      }
+    } catch (mailErr) {
+      console.error("[createGym] Non-blocking email notification error:", mailErr.message);
+    }
 
     return res.status(201).json({
       success: true,

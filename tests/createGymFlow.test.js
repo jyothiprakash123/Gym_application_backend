@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const pool = require("../src/config/db");
 const gymController = require("../src/controllers/gymController");
+const notificationService = require("../src/services/notificationService");
 
 function createMockRes() {
   return {
@@ -88,6 +89,7 @@ test("GYM-01: createGym without createUser creates only gym and default branch",
   const executedQueries = [];
   const { client, isReleased } = mockClientFactory(executedQueries);
   t.mock.method(pool, "connect", async () => client);
+  const gymCreatedMock = t.mock.method(notificationService, "sendGymCreated", async () => ({ id: "job-1" }));
 
   const req = {
     user: { id: "sysadmin-1", role_name: "system-admin" },
@@ -114,12 +116,14 @@ test("GYM-01: createGym without createUser creates only gym and default branch",
   assert.equal(res.body.data.user, undefined);
   assert.equal(isReleased(), true);
   assert.ok(executedQueries.some((q) => q.sql === "COMMIT"));
+  assert.equal(gymCreatedMock.mock.callCount(), 1);
 });
 
 test("GYM-02: createGym with createUser + useGymContactForUser uses gym email and phone for user", async (t) => {
   const executedQueries = [];
   const { client, isReleased } = mockClientFactory(executedQueries);
   t.mock.method(pool, "connect", async () => client);
+  const onboardingMock = t.mock.method(notificationService, "sendGymOnboardingCredentials", async () => ({ id: "job-2" }));
   t.mock.method(pool, "query", async (sql) => {
     if (sql.includes("FROM roles WHERE id =")) {
       return { rows: [{ id: "role-super-admin", name: "super-admin" }] };
@@ -165,12 +169,15 @@ test("GYM-02: createGym with createUser + useGymContactForUser uses gym email an
   assert.equal(res.body.data.gym.owner_id, "user-101");
   assert.equal(isReleased(), true);
   assert.ok(executedQueries.some((q) => q.sql === "COMMIT"));
+  assert.equal(onboardingMock.mock.callCount(), 1);
 });
 
 test("GYM-03: createGym with createUser + useGymContactForUser=false uses separate user email and phone", async (t) => {
   const executedQueries = [];
   const { client, isReleased } = mockClientFactory(executedQueries);
   t.mock.method(pool, "connect", async () => client);
+  t.mock.method(notificationService, "sendGymOnboardingCredentials", async () => ({ id: "job-3" }));
+  t.mock.method(notificationService, "sendGymCreated", async () => ({ id: "job-4" }));
   t.mock.method(pool, "query", async (sql) => {
     if (sql.includes("FROM roles WHERE name = 'super-admin'")) {
       return { rows: [{ id: "role-super-admin", name: "super-admin" }] };

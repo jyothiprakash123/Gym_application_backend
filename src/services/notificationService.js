@@ -305,6 +305,100 @@ class NotificationService {
 
     return job;
   }
+
+  /**
+   * 4. Gym Created Confirmation Notification
+   */
+  async sendGymCreated({ gymId, email, gymName, branchName = "Main Branch" }) {
+    if (!email) return null;
+    this.registerQueueHandlers();
+
+    const portalUrl = process.env.CLIENT_URL || "http://localhost:5173";
+    const body = [
+      `Hello,`,
+      ``,
+      `Your gym "${gymName}" has been successfully created on FlexAura!`,
+      `Default Branch: ${branchName}`,
+      `Portal URL: ${portalUrl}/login`,
+      ``,
+      `You can now manage branches, plans, staff, and members from your portal.`,
+    ].join("\n");
+
+    const job = await notificationQueue.enqueue({
+      channel: "email",
+      type: "GYM_CREATED",
+      gymId,
+      recipient: email,
+      payload: {
+        title: `Gym Created — ${gymName}`,
+        subject: `Welcome to FlexAura — "${gymName}" Created`,
+        gymName,
+        branchName,
+        body,
+      },
+      autoProcess: true,
+    });
+
+    await this.logNotification({
+      gymId,
+      memberId: null,
+      type: "GYM_CREATED",
+      channel: "email",
+      recipient: email,
+      message: `Gym creation email queued for ${email}`,
+      status: "QUEUED",
+      title: "Gym Created Email Queued",
+    });
+
+    return job;
+  }
+
+  /**
+   * 5. Branch Created Notification
+   */
+  async sendBranchCreated({ gymId, email, branchName, gymName = "FlexAura", recipientName = null }) {
+    if (!email) return null;
+    this.registerQueueHandlers();
+
+    const portalUrl = process.env.CLIENT_URL || "http://localhost:5173";
+    const body = [
+      `Hi ${recipientName || "Team"},`,
+      ``,
+      `A new branch "${branchName}" has been successfully created under "${gymName}".`,
+      `Portal URL: ${portalUrl}/login`,
+      ``,
+      `You can log in with your credentials to start managing this branch.`,
+    ].join("\n");
+
+    const job = await notificationQueue.enqueue({
+      channel: "email",
+      type: "BRANCH_CREATED",
+      gymId,
+      recipient: email,
+      payload: {
+        title: `New Branch Created — ${branchName}`,
+        subject: `New Branch "${branchName}" Created for ${gymName}`,
+        memberName: recipientName,
+        gymName,
+        branchName,
+        body,
+      },
+      autoProcess: true,
+    });
+
+    await this.logNotification({
+      gymId,
+      memberId: null,
+      type: "BRANCH_CREATED",
+      channel: "email",
+      recipient: email,
+      message: `Branch creation email queued for ${email}`,
+      status: "QUEUED",
+      title: "Branch Created Email Queued",
+    });
+
+    return job;
+  }
 }
 
 module.exports = new NotificationService();

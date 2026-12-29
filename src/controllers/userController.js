@@ -2,6 +2,7 @@ const pool = require("../config/db");
 const bcrypt = require("bcryptjs");
 const { validatePasswordStrength } = require("../utils/passwordPolicy");
 const { buildCreatedAtWhereFragment } = require("../utils/dateUtils");
+const notificationService = require("../services/notificationService");
 
 // ======================================================
 // GET ROLES
@@ -294,11 +295,38 @@ const createUser = async (req, res, next) => {
       ]
     );
 
+    const createdUser = result.rows[0];
+
+    try {
+      let gymName = "FlexAura";
+      let branchName = "Main Branch";
+
+      if (finalGymId) {
+        const gRes = await pool.query(`SELECT name FROM gyms WHERE id = $1 LIMIT 1`, [finalGymId]);
+        if (gRes.rows[0]?.name) gymName = gRes.rows[0].name;
+      }
+      if (finalBranchId) {
+        const bRes = await pool.query(`SELECT name FROM branches WHERE id = $1 LIMIT 1`, [finalBranchId]);
+        if (bRes.rows[0]?.name) branchName = bRes.rows[0].name;
+      }
+
+      await notificationService.sendGymOnboardingCredentials({
+        gymId: finalGymId || null,
+        email: createdUser.email,
+        fullName: createdUser.full_name,
+        gymName,
+        branchName,
+        temporaryPassword: password,
+      });
+    } catch (mailErr) {
+      console.error("[createUser] Non-blocking email notification error:", mailErr.message);
+    }
+
     return res.status(201).json({
       success: true,
       message: "User created successfully",
       data: {
-        user: result.rows[0],
+        user: createdUser,
       },
     });
   } catch (error) {
